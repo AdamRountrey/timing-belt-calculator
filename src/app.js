@@ -16,7 +16,7 @@ function setFieldValue(id, value) {
     if (radio) radio.checked = true;
   } else field.value = value;
 }
-const fields = ['driver', 'driven', 'center', 'length', 'ratio', 'min-teeth', 'max-teeth', 'tooth-step', 'tolerance', 'inventory', 'torque', 'torque-reference', 'torque-unit', 'assumed-rpm', 'service-factor', 'sort-by'];
+const fields = ['driver', 'driven', 'center', 'length', 'ratio', 'min-teeth', 'max-teeth', 'tolerance', 'inventory', 'torque', 'torque-reference', 'torque-unit', 'assumed-rpm', 'service-factor', 'sort-by'];
 const labels = { belt: 'Calculate belt length', pulleys: 'Find pulley combinations', center: 'Calculate center distance' };
 const orderBadges = { balanced: 'Recommended', spacing: 'Closest spacing', ratio: 'Closest ratio', force: 'Lowest force use' };
 const fmt = (value, digits = 2) => Number(value).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -145,7 +145,6 @@ function readInputs() {
     state.targetRatio = $('ratio').value.trim() === '' ? null : number('ratio', 'Desired ratio', 0.01, 100);
     state.minTeeth = number('min-teeth', 'Minimum pulley size', 12, 200, true);
     state.maxTeeth = number('max-teeth', 'Maximum pulley size', 12, 200, true);
-    state.toothStep = number('tooth-step', 'Tooth increment', 1, 6, true);
     state.tolerance = number('tolerance', 'Center tolerance', 0, 100);
     if (state.minTeeth > state.maxTeeth) throw new Error('Minimum pulley size must not exceed maximum pulley size.');
     state.load = null;
@@ -304,7 +303,7 @@ function renderOptions() {
   const inventoryNote = inputState.available ? `${inputState.lengths.length} unique belt lengths supplied. Belts too short for the pulleys and ${MIN_PITCH_CLEARANCE} mm flange allowance are excluded. ` : 'Lengths are geometric possibilities; confirm that your supplier stocks them. ';
   const fitNote = targetCenter === null ? '' : `Colors show fit at the ${fmt(targetCenter)} mm target: blue = loose, green = pitch match, amber = tight. These use the tightness indicator’s ±0.1 mm belt-path mismatch threshold. `;
   const forceNote = loadInput === null ? '' : ' Force badges compare load with the rough estimate: green <70%, amber 70–100%, red >100%; gray means no estimate. ';
-  $('table-note').textContent = `${fitNote}${inventoryNote}${pulleyMode ? 'Pulley tooth increments start at the minimum tooth count.' : 'Ideal centers assume an unstretched belt on the pitch circles. Allow for installation and tension adjustment.'}${forceNote}${inputState.loadWarning ? ` ${inputState.loadWarning}` : ''}`;
+  $('table-note').textContent = `${fitNote}${inventoryNote}${pulleyMode ? 'Every whole tooth count in the selected range is considered.' : 'Ideal centers assume an unstretched belt on the pitch circles. Allow for installation and tension adjustment.'}${forceNote}${inputState.loadWarning ? ` ${inputState.loadWarning}` : ''}`;
 }
 function selectRow(row) {
   selected = row;
