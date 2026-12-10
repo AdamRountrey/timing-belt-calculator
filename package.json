@@ -1,0 +1,16 @@
+{
+  "name": "timing-belt-calculator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "An HTD 5M timing belt, pulley size, and center distance calculator for robotics and mechanical design.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node serve.mjs",
+    "test": "node --test",
+    "build": "node build.mjs",
+    "preview": "node serve.mjs --dist"
+  }
+}

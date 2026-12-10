@@ -1,0 +1,130 @@
+// Short explanations available with a mouse, keyboard, or touch.
+const HINTS = {
+  pulley: ['Teeth set the pitch radius', 'HTD 5M teeth are spaced 5 mm apart along the pitch line. One revolution moves N × 5 mm of belt, so 2πr = N × 5. The pitch circle is a calculation reference, not the outside edge of a tooth or flange.'],
+  center: ['Target versus ideal center', 'Measure from one shaft axis to the other. A whole-tooth belt rarely fits an arbitrary target exactly, so each option shows its required ideal center and the change from your target. Leave adjustment room for installation and tensioning.'],
+  length: ['Length follows the pitch line', 'Nominal belt length = belt teeth × 5 mm. For example, a 585 mm belt has 117 teeth. This is the length at the belt’s pitch line, not a measurement around its outer surface.'],
+  ratio: ['Trading speed for torque', 'Reduction ratio = driven teeth ÷ driver teeth. A 24T driver and 48T driven give 2:1: half the output speed and twice the output torque in an ideal drive. Both shafts turn in the same direction.'],
+  sizes: ['Discrete pulley sizes', 'The search uses whole tooth counts, beginning at the minimum and stepping by your chosen increment. Smaller pulleys need more belt force for the same shaft torque because F = torque ÷ radius. Confirm that the sizes you choose are available.'],
+  tolerance: ['A search preference', 'Pairs inside this ± center-distance window rank first. Within a group, the score gives normalized center error four times the weight of relative ratio error. This tolerance is a layout preference, not a machining or belt-tension specification.'],
+  torque: ['Torque becomes belt force', 'Enter expected peak torque at the pulley shaft, after any gearbox. The lever-arm equation is torque = force × pitch radius. For the same torque, doubling the pulley radius halves the net tangential belt force. Use the highest expected operating load, not just an average.'],
+  reference: ['Choose the shaft you know', 'The same net belt force acts at both pitch radii. Enter input torque at the driver or required output torque at the driven shaft; the other torque follows from F × radius. The calculation assumes no transmission losses.'],
+  units: ['Torque units', 'N·m means newton-meters; ft·lbf means foot-pounds of force. 1 ft·lbf ≈ 1.355818 N·m. Changing units converts the number while keeping the same physical torque. The units resemble energy units, but here the quantity is torque.'],
+  rpm: ['Use the smaller pulley’s speed', 'The smaller pulley turns faster because the same belt travels past both pulleys. Enter its maximum expected RPM, even if it is the driven pulley. The force estimate uses the next stored reference-speed row at or above this value; the motion animation does not represent RPM.'],
+  margin: ['Allowance for uncertain loads', 'The load margin divides the adjusted reference rating. At 2×, only half of that reference force is used. This adds headroom for shock and uncertainty, but it cannot establish the capacity of an unknown belt or compensate for poor installation.'],
+  inventory: ['Compare the belts you have', 'Enter nominal pitch lengths in millimeters, separated by commas or spaces. Each must be a multiple of 5. With this enabled, every solve mode considers only these belts; duplicates are removed and lengths that cannot clear the pulleys are excluded.'],
+  offset: ['How far must the shafts move?', 'Δ center = this option’s ideal center − your target. Positive means farther apart; negative means closer together. Rows are sorted by the absolute change. Fit colors instead compare belt length with the path at your target, so a positive center change usually means a loose belt at the target.'],
+  ideal: ['A fitted, unstretched pitch path', 'This is the shaft spacing where the selected nominal belt length equals the calculated pitch path. The 3D preview uses this spacing. Actual installation needs a manufacturer’s tension-setting method; an exact geometric fit does not supply pretension.'],
+  force: ['Transmitted force, not total tension', 'F = torque ÷ pitch radius, using N·m and meters to get newtons. It equals tight-side tension minus slack-side tension. Both spans can carry tension even at zero transmitted torque, so this value alone cannot determine bearing load or installed tension.'],
+  limit: ['A rough screening estimate', 'The limit starts from a Gates HTD 5M torque table, converts to force, then applies width, length, tooth-engagement, and load-margin factors. Utilization = calculated force ÷ rough limit. Green is below 70%, amber 70–100%, and red above 100%; these are app thresholds, not guaranteed tooth-jump limits.'],
+  mesh: ['Why the contact arc matters', 'Engaged teeth ≈ pulley teeth × wrap angle ÷ 360°. The smaller pulley has no more wrap than the larger one. The reference model rounds down and reduces its rating below six full teeth; more than six receive no extra credit. Teeth do not share the load equally.'],
+  fit: ['Geometric fit is not tension', 'Mismatch = nominal belt length − path length at your mounting center. Positive means excess length; negative means the path is longer than the belt. “Pitch match” uses a ±0.1 mm display threshold. Actual tension also depends on stiffness, tolerances, and installation.'],
+};
+
+const TARGETS = {
+  'label[for="driver"]': 'pulley', 'label[for="driven"]': 'pulley',
+  'label[for="center"]': 'center', 'label[for="length"]': 'length',
+  'label[for="ratio"]': 'ratio', 'label[for="min-teeth"]': 'sizes',
+  'label[for="tooth-step"]': 'sizes', 'label[for="tolerance"]': 'tolerance',
+  'label[for="torque"]': 'torque', '#torque-reference > legend': 'reference',
+  '#torque-unit > legend': 'units', 'label[for="assumed-rpm"]': 'rpm',
+  'label[for="service-factor"]': 'margin', 'label[for="inventory"]': 'inventory',
+  'label[for="mount-center"]': 'fit', '.load-force > span': 'force',
+  '.force-estimate-heading > div > span': 'limit', '.engagement-readout': 'mesh',
+  '.result-card:nth-child(2) > span': 'ideal', '.result-card:nth-child(3) > span': 'ratio',
+};
+
+let tooltip, active, pinned = false, hideTimer;
+
+function hide() {
+  clearTimeout(hideTimer);
+  active?.removeAttribute('aria-describedby');
+  active = null;
+  pinned = false;
+  if (tooltip) tooltip.hidden = true;
+}
+
+function position() {
+  if (!active?.isConnected) return hide();
+  const rect = active.getBoundingClientRect();
+  if (rect.bottom < 0 || rect.top > innerHeight) return hide();
+  const width = tooltip.offsetWidth;
+  const height = tooltip.offsetHeight;
+  const left = Math.max(12, Math.min(innerWidth - width - 12, rect.left));
+  const top = rect.bottom + height + 12 <= innerHeight ? rect.bottom + 8 : Math.max(12, rect.top - height - 8);
+  tooltip.style.left = `${left}px`;
+  tooltip.style.top = `${top}px`;
+}
+
+function show(button, pin = false) {
+  clearTimeout(hideTimer);
+  if (active !== button) {
+    hide();
+    active = button;
+    const [title, body] = HINTS[button.dataset.hintKey];
+    tooltip.querySelector('strong').textContent = title;
+    tooltip.querySelector('p').textContent = body;
+    button.setAttribute('aria-describedby', tooltip.id);
+  }
+  pinned = pinned || pin;
+  tooltip.hidden = false;
+  position();
+}
+
+function scheduleHide() {
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => {
+    if (!pinned && document.activeElement !== active && !tooltip.matches(':hover')) hide();
+  }, 160);
+}
+
+export function enhanceHints(root = document) {
+  root.querySelectorAll('[data-hint]:not([data-hint-ready])').forEach(target => {
+    const key = target.dataset.hint;
+    if (!HINTS[key]) return;
+    target.dataset.hintReady = 'true';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'hint-button';
+    button.dataset.hintKey = key;
+    button.setAttribute('aria-label', `Explain: ${HINTS[key][0]}`);
+    button.textContent = '?';
+    // Keep buttons outside labels so opening a hint cannot activate a form control.
+    if (target.tagName === 'LABEL') {
+      const row = document.createElement('div');
+      row.className = 'hint-label-row';
+      target.before(row);
+      row.append(target, button);
+    } else target.append(button);
+    button.addEventListener('pointerenter', () => show(button));
+    button.addEventListener('pointerleave', scheduleHide);
+    button.addEventListener('focus', () => show(button));
+    button.addEventListener('blur', () => { pinned = false; scheduleHide(); });
+    button.addEventListener('click', event => {
+      event.preventDefault();
+      if (active === button && pinned) hide();
+      else show(button, true);
+    });
+  });
+}
+
+export function setupLearningHints() {
+  tooltip = document.createElement('div');
+  tooltip.id = 'learning-tooltip';
+  tooltip.className = 'learning-tooltip';
+  tooltip.role = 'tooltip';
+  tooltip.hidden = true;
+  tooltip.innerHTML = '<strong></strong><p></p><small>Press Esc or tap the ? again to close.</small>';
+  document.body.append(tooltip);
+  tooltip.addEventListener('pointerenter', () => clearTimeout(hideTimer));
+  tooltip.addEventListener('pointerleave', scheduleHide);
+  for (const [selector, key] of Object.entries(TARGETS)) {
+    document.querySelectorAll(selector).forEach(target => { target.dataset.hint = key; });
+  }
+  enhanceHints();
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && active) { hide(); event.stopPropagation(); } }, true);
+  document.addEventListener('pointerdown', event => {
+    if (active && !active.contains(event.target) && !tooltip.contains(event.target)) hide();
+  });
+  window.addEventListener('resize', () => { if (active) position(); });
+  document.addEventListener('scroll', () => { if (active) position(); }, true);
+}

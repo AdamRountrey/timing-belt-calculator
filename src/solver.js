@@ -1,0 +1,331 @@
+/** HTD 5M, two parallel shafts, open belt. All lengths are pitch-line mm. */
+import { estimateForceLimit, forceUtilization as utilizationForForce } from './force-limit.js';
+
+export const PITCH = 5;
+export const WIDTH = 15;
+export const MIN_PITCH_CLEARANCE = 4;
+
+function positive(value, name) {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${name} must be a finite number greater than zero.`);
+  }
+  return value;
+}
+
+function whole(value, name) {
+  positive(value, name);
+  if (!Number.isSafeInteger(value)) throw new RangeError(`${name} must be a whole number.`);
+  return value;
+}
+
+function minimumMillimeters(value) {
+  return (Math.ceil(value * 100) / 100).toFixed(2);
+}
+
+function radii(driver, driven) {
+  return [pitchDiameter(driver) / 2, pitchDiameter(driven) / 2];
+}
+
+function beltPitchLength(length) {
+  positive(length, 'Belt pitch length');
+  if (!Number.isSafeInteger(length / PITCH)) {
+    throw new RangeError('HTD 5M belt length must be a multiple of 5 mm (whole belt teeth).');
+  }
+  return length;
+}
+
+function availableLengths(lengths) {
+  if (!Array.isArray(lengths)) throw new TypeError('Available belt lengths must be an array.');
+  const unique = new Set();
+  for (const length of lengths) unique.add(beltPitchLength(length));
+  if (unique.size > 100) throw new RangeError('Enter at most 100 distinct available belt lengths.');
+  return [...unique].sort((a, b) => a - b);
+}
+
+/** Parse mm lengths separated by whitespace, commas, or semicolons; no units or ranges. */
+export function parseBeltLengths(text) {
+  if (typeof text !== 'string') throw new TypeError('Available belt lengths must be text.');
+  const tokens = text.split(/[\s,;]+/).filter(Boolean);
+  const lengths = tokens.map(token => {
+    if (!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(token)) {
+      throw new RangeError(`Invalid belt length \"${token.slice(0, 40)}\". Enter mm values separated by commas, spaces, or semicolons.`);
+    }
+    return Number(token);
+  });
+  return availableLengths(lengths);
+}
+
+export function pitchDiameter(teeth) {
+  return whole(teeth, 'Pulley teeth') * PITCH / Math.PI;
+}
+
+/** Minimum shaft spacing with a fixed flange allowance beyond the two pitch radii. */
+export function minimumCenterDistance(driver, driven) {
+  const [r1, r2] = radii(driver, driven);
+  return r1 + r2 + MIN_PITCH_CLEARANCE;
+}
+
+/**
+ * Net tangential force at the pitch radius: F = torque / radius in meters.
+ * This is tight-side minus slack-side belt tension, not total belt tension or shaft bearing load.
+ * The other pulley torque assumes ideal, lossless transmission.
+ */
+export function torqueLoad(driver, driven, torqueNm, reference = 'driver') {
+  const [driverRadius, drivenRadius] = radii(driver, driven);
+  if (!Number.isFinite(torqueNm) || torqueNm < 0) {
+    throw new RangeError('Torque must be a finite, nonnegative number in N·m.');
+  }
+  if (reference !== 'driver' && reference !== 'driven') {
+    throw new RangeError('Torque reference must be driver or driven.');
+  }
+  const referenceRadiusMm = reference === 'driver' ? driverRadius : drivenRadius;
+  const forceN = torqueNm === 0 ? 0 : torqueNm / (referenceRadiusMm / 1000);
+  const driverTorqueNm = forceN * (driverRadius / 1000);
+  const drivenTorqueNm = forceN * (drivenRadius / 1000);
+  if (![forceN, driverTorqueNm, drivenTorqueNm].every(Number.isFinite)) {
+    throw new RangeError('Torque or pulley dimensions exceed the supported numerical range.');
+  }
+  return { forceN, driverTorqueNm, drivenTorqueNm, reference, torqueNm, referenceRadiusMm };
+}
+
+/** Exact length of the two external tangents and the two wrapped pitch arcs. */
+function pathLength(r1, r2, center) {
+  const difference = r2 - r1;
+  const sine = difference / center;
+  return 2 * center * Math.sqrt(Math.max(0, 1 - sine * sine))
+    + Math.PI * (r1 + r2) + 2 * difference * Math.asin(sine);
+}
+
+export function beltLength(driver, driven, center) {
+  const [r1, r2] = radii(driver, driven);
+  positive(center, 'Center distance');
+  const minimum = minimumCenterDistance(driver, driven);
+  if (center < minimum - 8 * Number.EPSILON * minimum) {
+    throw new RangeError(`Insufficient pulley clearance. Center distance must be at least ${minimumMillimeters(minimum)} mm (includes ${MIN_PITCH_CLEARANCE} mm flange allowance).`);
+  }
+  const length = pathLength(r1, r2, center);
+  if (!Number.isFinite(length)) throw new RangeError('Dimensions exceed the supported numerical range.');
+  return length;
+}
+
+/**
+ * Invert the exact path with bisection on its strictly increasing physical domain.
+ * Continuous lengths are accepted here; stock belts must separately have L / 5 whole teeth.
+ */
+export function solveCenter(driver, driven, length) {
+  const [r1, r2] = radii(driver, driven);
+  positive(length, 'Belt pitch length');
+  let low = minimumCenterDistance(driver, driven);
+  const minimumLength = pathLength(r1, r2, low);
+  const roundoff = 16 * Number.EPSILON * minimumLength;
+  if (length < minimumLength - roundoff) {
+    throw new RangeError(`Belt is too short for these pulleys. Minimum pitch length is ${minimumMillimeters(minimumLength)} mm (includes ${MIN_PITCH_CLEARANCE} mm flange allowance).`);
+  }
+  if (length <= minimumLength) return low;
+  let high = length / 2;
+  for (let i = 0; i < 80; i += 1) {
+    const middle = low + (high - low) / 2;
+    if (middle === low || middle === high) break;
+    if (pathLength(r1, r2, middle) < length) low = middle;
+    else high = middle;
+  }
+  return low + (high - low) / 2;
+}
+
+export function driveGeometry(driver, driven, center) {
+  const length = beltLength(driver, driven, center);
+  const [driverRadius, drivenRadius] = radii(driver, driven);
+  const alpha = Math.asin((drivenRadius - driverRadius) / center);
+  const driverWrap = Math.PI - 2 * alpha;
+  const drivenWrap = Math.PI + 2 * alpha;
+  const smallWrap = Math.PI - 2 * Math.abs(alpha);
+  return {
+    driver, driven, center, length,
+    ratio: driven / driver,
+    driverDiameter: 2 * driverRadius,
+    drivenDiameter: 2 * drivenRadius,
+    driverRadius, drivenRadius, alpha,
+    tangentLength: center * Math.cos(alpha),
+    driverWrapDeg: driverWrap * 180 / Math.PI,
+    drivenWrapDeg: drivenWrap * 180 / Math.PI,
+    smallWrapDeg: smallWrap * 180 / Math.PI,
+    teethInMesh: Math.min(driver, driven) * smallWrap / (2 * Math.PI),
+    beltTeeth: length / PITCH,
+    clearance: center - driverRadius - drivenRadius,
+  };
+}
+
+/**
+ * Relative geometric fit only, not tension force or a prediction of belt stretch.
+ * The +/-0.1 mm matched threshold is a display threshold, not a design tolerance.
+ */
+export function beltFit(driver, driven, length, mountingCenter) {
+  positive(length, 'Belt pitch length');
+  const requiredLength = beltLength(driver, driven, mountingCenter);
+  const mismatch = length - requiredLength;
+  const matched = Math.abs(mismatch) <= 0.1 + 16 * Number.EPSILON * requiredLength;
+  const relativeMismatchPercent = (mismatch / requiredLength) * 100;
+  if (!Number.isFinite(relativeMismatchPercent)) {
+    throw new RangeError('Belt fit exceeds the supported numerical range.');
+  }
+  return { requiredLength, mismatch, relativeMismatchPercent,
+    state: matched ? 'matched' : mismatch > 0 ? 'loose' : 'tight' };
+}
+
+/** Nearby pitch-compatible lengths ranked by center adjustment, not a supplier stock catalog. */
+export function nearestBelts(driver, driven, center, count = 5) {
+  whole(count, 'Result count');
+  if (count > 1000) throw new RangeError('Result count cannot exceed 1000.');
+  const required = beltLength(driver, driven, center);
+  const [r1, r2] = radii(driver, driven);
+  const minimumLength = pathLength(r1, r2, minimumCenterDistance(driver, driven));
+  const roundoff = 16 * Number.EPSILON * minimumLength;
+  const minimumTeeth = Math.ceil((minimumLength - roundoff) / PITCH);
+  const middle = Math.floor(required / PITCH);
+  const lastTeeth = middle + count + 1;
+  // Beyond exact integer precision, adding one tooth can stop advancing the loop.
+  if (!Number.isSafeInteger(minimumTeeth) || !Number.isSafeInteger(middle)
+    || !Number.isSafeInteger(lastTeeth * PITCH)) {
+    throw new RangeError('Dimensions exceed the supported range for whole-tooth belt suggestions.');
+  }
+  const results = [];
+  for (let teeth = Math.max(minimumTeeth, middle - count); teeth <= lastTeeth; teeth += 1) {
+    const length = teeth * PITCH;
+    const actualCenter = solveCenter(driver, driven, length);
+    results.push({ length, teeth, center: actualCenter, delta: actualCenter - center,
+      lengthError: length - required });
+  }
+  return results.sort((a, b) => Math.abs(a.delta) - Math.abs(b.delta) || a.length - b.length)
+    .slice(0, count);
+}
+
+/** Feasible choices restricted to the supplied list, ranked by center-distance change. */
+export function beltOptions(driver, driven, targetCenter, lengths) {
+  const choices = availableLengths(lengths);
+  const required = beltLength(driver, driven, targetCenter);
+  const [r1, r2] = radii(driver, driven);
+  const minimumLength = pathLength(r1, r2, minimumCenterDistance(driver, driven));
+  const roundoff = 16 * Number.EPSILON * minimumLength;
+  return choices.filter(length => length >= minimumLength - roundoff).map(length => {
+    const center = solveCenter(driver, driven, length);
+    return { length, teeth: length / PITCH, center, delta: center - targetCenter,
+      lengthError: length - required };
+  }).sort((a, b) => Math.abs(a.delta) - Math.abs(b.delta) || a.length - b.length);
+}
+
+function compareCandidates(a, b) {
+  if (a.withinTolerance !== b.withinTolerance) return a.withinTolerance ? -1 : 1;
+  const loadTierDifference = (a.loadTier ?? 0) - (b.loadTier ?? 0);
+  if (loadTierDifference !== 0) return loadTierDifference;
+  // Fixed bins suppress floating-point noise without a nontransitive epsilon comparator.
+  const scoreA = Number(a.score.toFixed(12));
+  const scoreB = Number(b.score.toFixed(12));
+  const centerErrorA = Number(Math.abs(a.delta).toFixed(9));
+  const centerErrorB = Number(Math.abs(b.delta).toFixed(9));
+  return scoreA - scoreB || centerErrorA - centerErrorB || a.ratioError - b.ratioError
+    || a.driver + a.driven - b.driver - b.driven || a.driver - b.driver || a.length - b.length;
+}
+
+function searchLoadOptions(load) {
+  if (load === undefined || load === null) return null;
+  if (typeof load !== 'object' || Array.isArray(load)) {
+    throw new RangeError('Load must be an object containing torqueNm and optional reference, maxRpm, and serviceFactor.');
+  }
+  const { torqueNm, reference = 'driver', maxRpm = 1000, serviceFactor = 2 } = load;
+  if (!Number.isFinite(torqueNm) || torqueNm < 0) {
+    throw new RangeError('Load torque must be a finite, nonnegative number in N·m.');
+  }
+  if (reference !== 'driver' && reference !== 'driven') {
+    throw new RangeError('Load torque reference must be driver or driven.');
+  }
+  if (!Number.isFinite(maxRpm) || maxRpm < 1 || maxRpm > 10000) {
+    throw new RangeError('Load maximum pulley speed must be a finite number from 1 to 10000 RPM.');
+  }
+  if (!Number.isFinite(serviceFactor) || serviceFactor < 2 || serviceFactor > 10) {
+    throw new RangeError('Load service factor must be a finite number from 2 to 10.');
+  }
+  return { torqueNm, reference, maxRpm, serviceFactor };
+}
+
+/**
+ * Exhaustive integer tooth-pair search. Ratio is driven / driver (input RPM / output RPM).
+ * Prefer centers within tolerance, then score = 4 * |center error| / max(tolerance, 1 mm)
+ * + relative ratio error. Center fit has four times the weight of ratio error after normalization.
+ * With load, rank supported/within-estimate, supported/over-estimate, then unsupported within each
+ * center-tolerance group; add utilization to the score (zero added when no estimate is available).
+ * Ties prefer smaller center error, then ratio error, then deterministic tooth counts and belt length.
+ */
+export function searchPulleys({ center, length, targetRatio = null, minTeeth = 18,
+  maxTeeth = 80, tolerance = 2, toothStep = 1, load = null } = {}) {
+  positive(center, 'Target center distance');
+  beltPitchLength(length);
+  whole(minTeeth, 'Minimum pulley teeth');
+  whole(maxTeeth, 'Maximum pulley teeth');
+  whole(toothStep, 'Tooth step');
+  if (maxTeeth < minTeeth) throw new RangeError('Maximum pulley teeth must be at least the minimum.');
+  if (Math.floor((maxTeeth - minTeeth) / toothStep) > 300) {
+    throw new RangeError('Search at most 301 tooth sizes at once. Narrow the range or increase the tooth step.');
+  }
+  if (!Number.isFinite(tolerance) || tolerance < 0) {
+    throw new RangeError('Center tolerance must be a finite, nonnegative number.');
+  }
+  if (targetRatio !== null) positive(targetRatio, 'Target ratio');
+  const loadOptions = searchLoadOptions(load);
+
+  const results = [];
+  for (let driver = minTeeth; driver <= maxTeeth; driver += toothStep) {
+    for (let driven = minTeeth; driven <= maxTeeth; driven += toothStep) {
+      const [r1, r2] = radii(driver, driven);
+      const minimumCenter = minimumCenterDistance(driver, driven);
+      const minimumLength = pathLength(r1, r2, minimumCenter);
+      if (length < minimumLength - 16 * Number.EPSILON * minimumLength) continue;
+      const actualCenter = solveCenter(driver, driven, length);
+      const delta = actualCenter - center;
+      const ratio = driven / driver;
+      const ratioError = targetRatio === null ? 0 : Math.abs(ratio - targetRatio) / targetRatio;
+      const withinTolerance = Math.abs(delta) <= tolerance + 1e-9;
+      const score = 4 * (Math.abs(delta) / Math.max(tolerance, 1)) + ratioError;
+      if (!Number.isFinite(score)) throw new RangeError('Search inputs exceed the supported numerical range.');
+      const candidate = { driver, driven, center: actualCenter, delta, ratio, ratioError,
+        length, teeth: length / PITCH, withinTolerance, score,
+        // No allowed target-center path exists when the flange allowance is violated there.
+        lengthError: center >= minimumCenter - 8 * Number.EPSILON * minimumCenter
+          ? length - pathLength(r1, r2, center) : null };
+      if (candidate.lengthError !== null && !Number.isFinite(candidate.lengthError)) {
+        throw new RangeError('Target center distance exceeds the supported numerical range.');
+      }
+      if (loadOptions !== null) {
+        const { forceN } = torqueLoad(driver, driven, loadOptions.torqueNm, loadOptions.reference);
+        const estimate = estimateForceLimit(driver, driven, actualCenter, length, loadOptions);
+        const { ratio: utilization } = utilizationForForce(forceN, estimate);
+        const loadScore = utilization ?? 0;
+        Object.assign(candidate, {
+          loadTier: utilization === null ? 2 : utilization <= 1 ? 0 : 1,
+          forceN, forceLimitN: estimate.limitN, forceUtilization: utilization,
+          loadScore, score: score + loadScore,
+        });
+        if (!Number.isFinite(candidate.score)) throw new RangeError('Load score exceeds the supported numerical range.');
+      }
+      results.push(candidate);
+    }
+  }
+  return results.sort(compareCandidates);
+}
+
+/** Best pulley/belt combinations across a supplied inventory, globally ranked. */
+export function searchAvailablePulleys({ lengths, limit = 50, ...options } = {}) {
+  const choices = availableLengths(lengths);
+  whole(limit, 'Result limit');
+  if (limit > 1000) throw new RangeError('Result limit cannot exceed 1000.');
+  // Validate search options even for an empty inventory, without accepting a synthetic result.
+  if (choices.length === 0) {
+    searchPulleys({ ...options, length: PITCH });
+    return [];
+  }
+  const candidates = [];
+  for (const length of choices) {
+    // A candidate ranked below limit for one belt cannot rank in the global top limit.
+    candidates.push(...searchPulleys({ ...options, length }).slice(0, limit));
+  }
+  return candidates.sort(compareCandidates).slice(0, limit);
+}
