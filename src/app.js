@@ -54,7 +54,7 @@ initialMount = url.searchParams.get('mount');
 const viewer = new DriveViewer($('viewer'));
 setupLearningHints();
 const initialExplanation = url.searchParams.get('explain');
-if (['off', 'geometry', 'engagement', 'force'].includes(initialExplanation)) {
+if (['off', 'geometry', 'engagement', 'force', 'speed'].includes(initialExplanation)) {
   $('explanation-mode').value = initialExplanation;
   viewer.setExplanation(initialExplanation);
 }
@@ -382,6 +382,8 @@ function compareForce(row, forceN) {
 }
 function updateForceEstimate(forceN) {
   const { estimate, utilization } = compareForce(selected, forceN);
+  const checkedPulley = selected.driver === selected.driven ? `equal ${selected.driver}T pulleys`
+    : `smaller ${selected.driver < selected.driven ? 'driver' : 'driven'} pulley (${Math.min(selected.driver, selected.driven)}T)`;
   $('force-estimate').dataset.load = utilization.state;
   $('load-force').parentElement.dataset.load = utilization.state;
   $('load-limit').innerHTML = estimate.supported ? `~${fmt(estimate.limitN, 1)} <em>N</em>` : 'No estimate';
@@ -394,7 +396,7 @@ function updateForceEstimate(forceN) {
     $('force-meter').setAttribute('aria-valuetext', `${fmt(percent, 1)}% of the rough force limit`);
   }
   $('load-estimate-detail').textContent = estimate.supported
-    ? `${fmt(estimate.referenceRpm, 0)} RPM reference · ${fmt(estimate.serviceFactor, 1)}× load margin · ${fmt(estimate.engagementFactor * 100, 0)}% engagement factor. Screening estimate; correct installation and a healthy conventional HTD belt are assumed.`
+    ? `Capacity checked at the ${checkedPulley} · ${fmt(estimate.referenceRpm, 0)} RPM reference · ${fmt(estimate.serviceFactor, 1)}× load margin · ${fmt(estimate.engagementFactor * 100, 0)}% engagement factor. Screening estimate; correct installation and a healthy conventional HTD belt are assumed.`
     : estimate.reason;
 }
 function updateLoad() {
@@ -405,7 +407,7 @@ function updateLoad() {
     $('load-results').hidden = input === null || !selected;
     if (input === null || !selected) { viewer.setLoad(null); return; }
     const load = torqueLoad(selected.driver, selected.driven, input.torqueNm, input.reference);
-    viewer.setLoad(load);
+    viewer.setLoad({ ...load, torqueUnit: input.unit });
     $('load-reference').textContent = `${fmt(input.torqueValue, 3)} ${input.unitLabel} at the ${input.reference} shaft.`;
     $('load-force').innerHTML = `${fmt(load.forceN, 1)} <em>N</em>`;
     $('load-driver-torque').innerHTML = `${fmt(convertTorque(load.driverTorqueNm, 'nm', input.unit), 3)} <em>${input.unitLabel}</em>`;
@@ -437,6 +439,7 @@ function updateLoad() {
 
 function updateExplanation() {
   const mode = $('explanation-mode').value;
+  document.querySelector('.viewer-label').hidden = mode === 'speed';
   let description = geometry ? viewer.getExplanationText() : '';
   if (geometry && mode === 'engagement') description += ' More than six teeth receive no extra rating credit.';
   $('viewer-explanation').textContent = description;

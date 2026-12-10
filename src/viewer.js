@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MIN_PITCH_CLEARANCE } from './solver.js';
 import { fullTeethInMesh } from './force-limit.js';
+import { convertTorque, TORQUE_UNITS } from './torque-units.js';
 
 const TAU = Math.PI * 2;
 const PITCH = 5;
@@ -191,7 +192,7 @@ function labelSprite(text, color = '#4d6072') {
   context.fillText(text, canvas.width / 2, 48);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, depthWrite: false, transparent: true }));
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, depthWrite: false, transparent: true, toneMapped: false }));
   sprite.renderOrder = 10;
   sprite.userData.labelAspect = canvas.width / canvas.height;
   // The texture's 48 px font occupies half its height. A 26 px sprite gives 13 px text.
@@ -452,7 +453,9 @@ export class DriveViewer {
     const height = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(width, height, false);
     const aspect = width / height;
-    const halfHeight = Math.max((this.modelHeight || 180) / 2, (this.modelWidth || 350) / (2 * aspect)) * 1.12;
+    // Leave room for both axle readouts above and below the drive, including wide viewers.
+    const overlayMargin = this.explanationMode === 'speed' ? 1.2 : 1;
+    const halfHeight = Math.max((this.modelHeight || 180) / 2, (this.modelWidth || 350) / (2 * aspect)) * 1.12 * overlayMargin;
     this.camera.left = -halfHeight * aspect;
     this.camera.right = halfHeight * aspect;
     this.camera.top = halfHeight;
@@ -491,10 +494,11 @@ export class DriveViewer {
   }
 
   setExplanation(mode) {
-    if (!['off', 'geometry', 'engagement', 'force'].includes(mode)) return;
+    if (!['off', 'geometry', 'engagement', 'force', 'speed'].includes(mode)) return;
     this.explanationMode = mode;
     if (this.dimensions) this.dimensions.visible = this.dimensionsVisible && mode === 'off';
     this.rebuildExplanation();
+    this.resize();
   }
 
   setLoad(loadOrNull) {
@@ -502,7 +506,7 @@ export class DriveViewer {
       && Number.isFinite(loadOrNull.forceN) && loadOrNull.forceN >= 0
       && Number.isFinite(loadOrNull.torqueNm) && loadOrNull.torqueNm >= 0
       ? { ...loadOrNull } : null;
-    if (this.explanationMode === 'force') this.rebuildExplanation();
+    if (this.explanationMode === 'force' || this.explanationMode === 'speed') this.rebuildExplanation();
   }
 
   getExplanationText() {
@@ -515,6 +519,13 @@ export class DriveViewer {
     if (this.explanationMode === 'engagement') {
       const pulley = driver === driven ? 'Both pulleys have equal contact; the driver is highlighted' : `The smaller ${g.smallIsDriver ? 'driver' : 'driven'} pulley is highlighted`;
       return `The smaller pulley usually has less belt contact. ${pulley}. Engaged teeth ≈ ${g.smallTeeth} × ${g.wrapDeg.toFixed(2)}° / 360° = ${g.engaged.toFixed(2)} teeth. The rating rounds down to ${g.wholeTeeth} whole teeth.`;
+    }
+    if (this.explanationMode === 'speed') {
+      const values = this.speedTorqueValues(g);
+      const numeric = this.load
+        ? ` Shaft torques: driver ${values.driverTorque} ${values.unitLabel}; driven ${values.drivenTorque} ${values.unitLabel}.`
+        : ' Enter a shaft torque to show torque values in your chosen units.';
+      return `Both shafts rotate in the same direction. Relative to the input, driver speed is 1× and driven speed is ${driver}/${driven} = ${values.speedMultiplier}×. Ideal driver torque is 1× input torque; driven torque is ${driven}/${driver} = ${values.torqueMultiplier}× input torque.${numeric} Torque transfer assumes no losses. Curved arrows show rotation direction, not applied torque. Motion is illustrative, not an RPM reading.`;
     }
     const reference = this.load?.reference || 'driver';
     const radius = reference === 'driver' ? g.r1 : g.r2;
@@ -541,6 +552,7 @@ export class DriveViewer {
       if (this.explanationMode === 'geometry') this.makeGeometryExplanation(group, g);
       if (this.explanationMode === 'engagement') this.makeEngagementExplanation(group, g);
       if (this.explanationMode === 'force') this.makeForceExplanation(group, g);
+      if (this.explanationMode === 'speed') this.makeSpeedExplanation(group, g);
       this.updateLabelScale();
     }
     const base = 'Interactive 3D belt drive. Drag to orbit, scroll to zoom, and shift-drag to pan.';
@@ -638,6 +650,82 @@ export class DriveViewer {
       radiusLabel.position.set(x + side * 40 * pixel, side * radius * 0.28, z + 1);
       torqueLabel.position.set(x, -side * (radius + 21 * pixel), z + 1);
       torqueArrow.position.copy(torqueTip).addScaledVector(torqueDirection, -9 * pixel);
+    };
+  }
+
+  speedTorqueValues(g) {
+    const format = (value) => Number(value.toPrecision(4)).toLocaleString('en-US', { maximumSignificantDigits: 4 });
+    const unit = Object.hasOwn(TORQUE_UNITS, this.load?.torqueUnit) ? this.load.torqueUnit : 'nm';
+    const shaftTorque = (name, radius) => {
+      if (!this.load) return null;
+      const given = this.load[`${name}TorqueNm`];
+      const nm = Number.isFinite(given) && given >= 0 ? given : this.load.forceN * radius / 1000;
+      return format(convertTorque(nm, 'nm', unit));
+    };
+    return { speedMultiplier: format(this.data.driver / this.data.driven),
+      torqueMultiplier: format(this.data.driven / this.data.driver), unitLabel: TORQUE_UNITS[unit].label,
+      driverTorque: shaftTorque('driver', g.r1), drivenTorque: shaftTorque('driven', g.r2) };
+  }
+
+  makeSpeedExplanation(group, g) {
+    const values = this.speedTorqueValues(g);
+    const definitions = [
+      { role: 'Driver', teeth: this.data.driver, x: -this.data.center / 2, radius: g.r1, color: 0xc56a32, ink: '#a9582d',
+        speed: '1', torque: this.load ? `${values.driverTorque} ${values.unitLabel}` : '1× input' },
+      { role: 'Driven', teeth: this.data.driven, x: this.data.center / 2, radius: g.r2, color: 0x117f9f, ink: '#126e8b',
+        speed: values.speedMultiplier, torque: this.load ? `${values.drivenTorque} ${values.unitLabel}` : `${values.torqueMultiplier}× input` },
+    ];
+    const cues = definitions.map((shaft) => {
+      const cueRadius = shaft.radius * 0.58;
+      const start = Math.PI * 0.8, sweep = -Math.PI * 1.3, end = start + sweep;
+      const arc = teachingArc(shaft.x, cueRadius, start, sweep, shaft.color, 2.5);
+      const tip = new THREE.Vector3(shaft.x + Math.cos(end) * cueRadius, Math.sin(end) * cueRadius, 23);
+      const direction = new THREE.Vector3(Math.sin(end), -Math.cos(end), 0);
+      const arrow = teachingArrow(tip, direction, shaft.color, { pixelLength: 9 });
+      group.add(arc, arrow);
+      const speedLabel = this.explanationLabel(group, `${shaft.role} ${shaft.teeth}T · speed ${shaft.speed}×`, shaft.ink);
+      const torqueLabel = this.explanationLabel(group, `Torque ${shaft.torque}`, shaft.ink);
+      return { ...shaft, speedLabel, torqueLabel, arrow, tip, direction };
+    });
+    this.explanationLayout = (pixel) => {
+      this.camera.updateMatrixWorld();
+      const width = Math.max(1, this.container.clientWidth), height = Math.max(1, this.container.clientHeight);
+      // Project the flange and shaft silhouette before placing camera-facing labels outside it.
+      // This keeps the two readouts clear in both Top and oblique 3D views.
+      const projected = cues.map((shaft) => {
+        const center = new THREE.Vector3(shaft.x, 0, 23).project(this.camera);
+        let low = Infinity, high = -Infinity;
+        for (let i = 0; i < 24; i++) for (const z of [-18.5, 18.5]) {
+          const angle = i * TAU / 24;
+          const point = new THREE.Vector3(shaft.x + Math.cos(angle) * (shaft.radius + 1.5), Math.sin(angle) * (shaft.radius + 1.5), z).project(this.camera);
+          const y = (point.y + 1) * height / 2;
+          low = Math.min(low, y); high = Math.max(high, y);
+        }
+        shaft.arrow.position.copy(shaft.tip).addScaledVector(shaft.direction, -9 * pixel);
+        return { center, x: (center.x + 1) * width / 2, low, high };
+      });
+      const placeRow = (property, above) => {
+        const labels = cues.map((cue) => cue[property]);
+        const halfWidths = labels.map((label) => label.userData.screenHeight * label.userData.labelAspect / 2);
+        const positions = projected.map((p, i) => THREE.MathUtils.clamp(p.x, halfWidths[i] + 8, width - halfWidths[i] - 8));
+        const order = positions[0] <= positions[1] ? [0, 1] : [1, 0];
+        const [left, right] = order;
+        const separation = halfWidths[left] + halfWidths[right] + 10;
+        if (positions[right] - positions[left] < separation) {
+          const middle = (positions[right] + positions[left]) / 2;
+          positions[left] = Math.max(halfWidths[left] + 8, middle - separation / 2);
+          positions[right] = Math.min(width - halfWidths[right] - 8, positions[left] + separation);
+          positions[left] = Math.max(halfWidths[left] + 8, positions[right] - separation);
+        }
+        const stacked = positions[right] - positions[left] < separation - 1;
+        const outer = above ? Math.max(...projected.map((p) => p.high)) : Math.min(...projected.map((p) => p.low));
+        labels.forEach((label, i) => {
+          const y = outer + (above ? 1 : -1) * (20 + (stacked && i === right ? 29 : 0));
+          label.position.set(positions[i] / width * 2 - 1, y / height * 2 - 1, projected[i].center.z).unproject(this.camera);
+        });
+      };
+      placeRow('speedLabel', true);
+      placeRow('torqueLabel', false);
     };
   }
 
