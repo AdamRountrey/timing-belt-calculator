@@ -33,7 +33,8 @@ function priorityOrder(sortBy, a, b) {
 }
 
 test('balanced is the default and priority-specific inputs are validated even on empty searches', () => {
-  const small = { ...defaults, minTeeth: 24, maxTeeth: 28 };
+  const small = { ...defaults, minTeeth: 24, maxTeeth: 48 };
+  assert.ok(searchPulleys(small).length > 0);
   assert.deepEqual(searchPulleys(small), searchPulleys({ ...small, sortBy: 'balanced' }));
   assert.deepEqual(searchAvailablePulleys({ ...small, lengths: [580, 585] }),
     searchAvailablePulleys({ ...small, lengths: [580, 585], sortBy: 'balanced' }));
@@ -60,14 +61,16 @@ test('spacing priority can select a closest-spacing pair excluded from the balan
   }
 });
 
-test('ratio priority searches beyond the balanced shortlist and retains outside-tolerance and load warnings', () => {
-  const balanced = searchPulleys(defaults);
+test('ratio priority searches beyond the balanced shortlist within a deliberately wider center tolerance', () => {
+  const settings = { ...defaults, tolerance: 30 };
+  const balanced = searchPulleys(settings);
   assert.ok(balanced.findIndex(candidate => key(candidate) === '18/72/580') >= 30);
-  const exact = searchAvailablePulleys({ ...defaults, lengths: [580], limit: 30, sortBy: 'ratio' });
+  const exact = searchAvailablePulleys({ ...settings, lengths: [580], limit: 30, sortBy: 'ratio' });
   assert.equal(key(exact[0]), '18/72/580');
   assert.equal(exact[0].ratio, 4);
   assert.equal(exact[0].ratioError, 0);
-  assert.equal(exact[0].withinTolerance, false);
+  assert.equal(exact[0].withinTolerance, true);
+  assert.ok(Math.abs(exact[0].delta) < settings.tolerance);
   assert.equal(exact[0].loadTier, 1);
   for (let i = 1; i < exact.length; i += 1) {
     assert.ok(exact[i - 1].ratioError <= exact[i].ratioError + 1e-12);
@@ -75,21 +78,25 @@ test('ratio priority searches beyond the balanced shortlist and retains outside-
 });
 
 test('force priority searches all candidates, puts unsupported estimates last, and falls back to raw force', () => {
-  const balanced = searchPulleys(defaults);
+  const settings = { ...defaults, tolerance: 90 };
+  const balanced = searchPulleys(settings);
   assert.ok(balanced.findIndex(candidate => key(candidate) === '80/56/580') >= 30);
-  const force = searchAvailablePulleys({ ...defaults, lengths: [580], limit: 30, sortBy: 'force' });
+  const force = searchAvailablePulleys({ ...settings, lengths: [580], limit: 30, sortBy: 'force' });
   assert.equal(key(force[0]), '80/56/580');
-  assert.equal(force[0].withinTolerance, false);
+  assert.equal(force[0].withinTolerance, true);
+  assert.ok(Math.abs(force[0].delta) < settings.tolerance);
   for (let i = 1; i < force.length; i += 1) {
     assert.ok(force[i - 1].forceUtilization <= force[i].forceUtilization + 1e-12);
   }
-  const mixed = searchPulleys({ ...defaults, length: 650, minTeeth: 24, maxTeeth: 48,
+  const mixed = searchPulleys({ ...settings, length: 650, minTeeth: 24, maxTeeth: 48,
     load: { torqueNm: 1000, maxRpm: 10000 }, sortBy: 'force' });
   const firstUnknown = mixed.findIndex(candidate => candidate.forceUtilization === null);
   assert.ok(firstUnknown > 0);
   assert.ok(mixed.slice(0, firstUnknown).every(candidate => candidate.loadTier === 1));
   assert.ok(mixed.slice(firstUnknown).every(candidate => candidate.forceUtilization === null));
-  const unknown = searchPulleys({ ...defaults, length: 1000, minTeeth: 74, maxTeeth: 80, sortBy: 'force' });
+  const unknown = searchPulleys({ ...settings, length: 1000, minTeeth: 74, maxTeeth: 80,
+    tolerance: 150, sortBy: 'force' });
+  assert.ok(unknown.length > 0);
   assert.ok(unknown.every(candidate => candidate.forceUtilization === null));
   assert.equal(unknown[0].driver, 80);
   for (let i = 1; i < unknown.length; i += 1) assert.ok(unknown[i - 1].forceN <= unknown[i].forceN);

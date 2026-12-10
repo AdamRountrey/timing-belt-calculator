@@ -269,10 +269,11 @@ function searchLoadOptions(load) {
 
 /**
  * Exhaustive integer tooth-pair search. Ratio is driven / driver (input RPM / output RPM).
- * Prefer centers within tolerance, then score = 4 * |center error| / target center
+ * Only centers within tolerance are feasible, with a 1e-9 mm numerical allowance.
+ * Balanced score = 4 * |center error| / target center
  * + relative ratio error. Both errors are fractions of their targets; center error has 4x weight.
- * With load, rank supported/within-estimate, supported/over-estimate, then unsupported within each
- * center-tolerance group; add 0.1x utilization to the score (zero when no estimate is available).
+ * With load, rank supported/within-estimate, supported/over-estimate, then unsupported;
+ * add 0.1x utilization to the score (zero when no estimate is available).
  * Ties prefer smaller center error, then ratio error, then deterministic tooth counts and belt length.
  * sortBy overrides the primary metric across all candidates; balanced ordering resolves its ties.
  */
@@ -311,9 +312,10 @@ export function searchPulleys({ center, length, targetRatio = null, minTeeth = 1
       if (length < minimumLength - 16 * Number.EPSILON * minimumLength) continue;
       const actualCenter = solveCenter(driver, driven, length);
       const delta = actualCenter - center;
+      const withinTolerance = Math.abs(delta) <= tolerance + 1e-9;
+      if (!withinTolerance) continue;
       const ratio = driven / driver;
       const ratioError = targetRatio === null ? 0 : Math.abs(ratio - targetRatio) / targetRatio;
-      const withinTolerance = Math.abs(delta) <= tolerance + 1e-9;
       const score = CENTER_ERROR_WEIGHT * (Math.abs(delta) / center) + ratioError;
       if (!Number.isFinite(score)) throw new RangeError('Search inputs exceed the supported numerical range.');
       const candidate = { driver, driven, center: actualCenter, delta, ratio, ratioError,

@@ -20,6 +20,7 @@ const fields = ['driver', 'driven', 'center', 'length', 'ratio', 'min-teeth', 'm
 const labels = { belt: 'Calculate belt length', pulleys: 'Find pulley combinations', center: 'Calculate center distance' };
 const orderBadges = { balanced: 'Recommended', spacing: 'Closest spacing', ratio: 'Closest ratio', force: 'Lowest force use' };
 const fmt = (value, digits = 2) => Number(value).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const fmtTolerance = (value) => Number(value).toLocaleString('en-US', { maximumSignificantDigits: 6 });
 const signed = (value, digits = 2) => `${value >= 0 ? '+' : '−'}${fmt(Math.abs(value), digits)}`;
 const key = (row) => `${row.driver}-${row.driven}-${row.length}`;
 let mode = 'belt';
@@ -214,7 +215,10 @@ async function calculate({ preserveSelection = false } = {}) {
       }
     }
     if (id !== calculationId) return;
-    if (!candidates.length) throw new Error(state.available ? `None of these belts can fit the selected pulleys or search range with the ${MIN_PITCH_CLEARANCE} mm flange allowance. Add a longer belt or reduce the pulley sizes.` : `This belt is too short for the selected pulleys and ${MIN_PITCH_CLEARANCE} mm flange allowance. Try a longer belt or smaller pulleys.`);
+    if (!candidates.length) {
+      if (mode === 'pulleys') throw new Error(`No pulley combinations fit within ±${fmtTolerance(state.tolerance)} mm of the ${fmt(state.center)} mm target with ${state.available ? 'these belts' : 'this belt'} and the selected tooth range. Try another belt length, adjust the tooth range, or increase the center tolerance. The ${MIN_PITCH_CLEARANCE} mm flange allowance still applies.`);
+      throw new Error(state.available ? `None of these belts can fit the selected pulleys or search range with the ${MIN_PITCH_CLEARANCE} mm flange allowance. Add a longer belt or reduce the pulley sizes.` : `This belt is too short for the selected pulleys and ${MIN_PITCH_CLEARANCE} mm flange allowance. Try a longer belt or smaller pulleys.`);
+    }
     inputState = state;
     theoreticalLength = required;
     targetCenter = mode === 'center' ? null : state.center;
@@ -260,13 +264,13 @@ function renderOptions() {
   $('options-title').textContent = pulleyMode ? 'Pulley & belt combinations' : inputState.available ? 'Your available belts' : 'Nearby belt lengths';
   const sortBy = inputState.sortBy ?? 'balanced';
   const orderDescriptions = {
-    balanced: `Within center tolerance first${inputState.load ? ', then within the estimated force limit' : ''}. The weighted score balances spacing, ratio, and available force utilization.`,
-    spacing: 'Smallest absolute center offset first. This priority can put an option above the estimated force limit first.',
-    ratio: 'Smallest relative ratio error first. This priority can put an option outside center tolerance or above the estimated force limit first.',
-    force: 'Lowest estimated force utilization first; options without an estimate follow. This priority can put an option outside center tolerance first.',
+    balanced: `${inputState.load ? 'Within the estimated force limit first. ' : ''}The weighted score balances spacing, ratio, and available force utilization.`,
+    spacing: 'Smallest absolute center offset first. Check force warnings when choosing an option.',
+    ratio: 'Smallest relative ratio error first. Check force warnings when choosing an option.',
+    force: 'Lowest estimated force utilization first; options without an estimate follow.',
   };
   $('options-description').textContent = pulleyMode
-    ? `${orderDescriptions[sortBy]}${inputState.targetRatio !== null ? ` Target ratio: ${fmt(inputState.targetRatio, 3)}:1.` : ''}`
+    ? `Only options within ±${fmtTolerance(inputState.tolerance)} mm of the target are included. ${orderDescriptions[sortBy]}${inputState.targetRatio !== null ? ` Target ratio: ${fmt(inputState.targetRatio, 3)}:1.` : ''}`
     : mode === 'center' ? 'Each available belt gives its own ideal center distance.' : 'Whole-tooth options, sorted by smallest absolute offset from the target.';
   $('option-count').textContent = `${rows.length}${pulleyMode && rows.length === 30 ? ' BEST' : ''} OPTIONS`;
   const headers = pulleyMode ? ['Driver / driven', 'Belt (mm)', 'Ratio', 'Center (mm)', 'Δ center (mm)', ''] : ['Belt (mm)', 'Belt teeth', 'Center (mm)', ...(mode === 'center' ? [] : ['Δ center (mm)']), ''];
@@ -294,7 +298,7 @@ function renderOptions() {
       cells.push(`<span class="force-values">${fmt(forceN, 1)} / ${estimate.supported ? `~${fmt(estimate.limitN, 1)}` : '—'}</span><span class="force-badge" data-load="${utilization.state}">${estimate.supported ? `${fmt(utilization.ratio * 100, 1)}% · ${loadStateName(utilization.state)}` : 'No estimate'}</span>`);
     }
     return `<tr data-row="${i}"${fitState ? ` data-fit="${fitState}" class="option-fit-${fitState}"` : ''}>${cells.map((cell, j) => j === offsetIndex
-      ? `<td class="offset-cell"><span>${cell}</span><span class="fit-state ${fitState}">${fitNames[fitState]}</span>${pulleyMode && !row.withinTolerance ? '<small class="tolerance-note">Outside tolerance</small>' : ''}</td>`
+      ? `<td class="offset-cell"><span>${cell}</span><span class="fit-state ${fitState}">${fitNames[fitState]}</span></td>`
       : `<td>${cell}</td>`).join('')}<td><button data-select="${i}" aria-label="Preview ${pulleyMode ? `${row.driver} tooth driver, ${row.driven} tooth driven, ` : ''}${row.length} millimeter belt">Preview</button></td></tr>`;
   }).join('');
   const inventoryNote = inputState.available ? `${inputState.lengths.length} unique belt lengths supplied. Belts too short for the pulleys and ${MIN_PITCH_CLEARANCE} mm flange allowance are excluded. ` : 'Lengths are geometric possibilities; confirm that your supplier stocks them. ';
@@ -320,13 +324,13 @@ function selectRow(row) {
   const notes = [];
   if (mode === 'belt') notes.push(`Calculated path at your ${fmt(targetCenter)} mm target: ${fmt(theoreticalLength, 3)} mm. Selected belt: ${fmt(row.length, 0)} mm.`);
   if (mode === 'pulleys') {
-    notes.push(row.withinTolerance ? `This combination is within your ±${fmt(inputState.tolerance)} mm center tolerance.` : `This combination needs a ${signed(row.delta)} mm center change, outside your ±${fmt(inputState.tolerance)} mm tolerance.`);
+    notes.push(`This combination is within your ±${fmtTolerance(inputState.tolerance)} mm center tolerance.`);
     if (inputState.targetRatio) notes.push(`${ratioErrorLabel(row.ratioError)} (${fmt(inputState.targetRatio, 3)}:1).`);
   }
   if (mode === 'center') notes.push(`A ${fmt(row.length, 0)} mm belt fits these pulleys at an ideal ${fmt(row.center)} mm center distance.`);
   if (geometry.teethInMesh < 6) notes.push('Fewer than 6 teeth engage on the small pulley; check the belt manufacturer’s engagement requirements.');
   $('solution-note').textContent = notes.join(' ');
-  $('solution-note').classList.toggle('warning', (mode === 'pulleys' && !row.withinTolerance) || geometry.teethInMesh < 6);
+  $('solution-note').classList.toggle('warning', geometry.teethInMesh < 6);
   $('mount-center').value = String(Number((targetCenter ?? row.center).toFixed(3)));
   updateFit();
   updateLoad();
@@ -439,7 +443,7 @@ function updateLoad() {
 
 function updateExplanation() {
   const mode = $('explanation-mode').value;
-  document.querySelector('.viewer-label').hidden = mode === 'speed';
+  document.querySelector('.viewer-label').hidden = !geometry || mode === 'speed';
   let description = geometry ? viewer.getExplanationText() : '';
   if (geometry && mode === 'engagement') description += ' More than six teeth receive no extra rating credit.';
   $('viewer-explanation').textContent = description;

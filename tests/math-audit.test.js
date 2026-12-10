@@ -86,13 +86,14 @@ test('numerically extreme inputs cannot hang suggestions or emit infinite fit/se
   assert.ok(Number.isFinite(fit.relativeMismatchPercent));
   assert.ok(Math.abs(fit.relativeMismatchPercent / expected - 1) < 1e-14);
   assert.throws(() => beltFit(1, 1, Number.MAX_VALUE, minimumCenterDistance(1, 1)), /numerical range/);
-  const hugeButFinite = searchPulleys({ center: 8e307, length: 600, minTeeth: 24, maxTeeth: 24, tolerance: 2 })[0];
+  assert.deepEqual(searchPulleys({ center: 8e307, length: 600, minTeeth: 24, maxTeeth: 24, tolerance: 2 }), []);
+  const hugeButFinite = searchPulleys({ center: 8e307, length: 600, minTeeth: 24, maxTeeth: 24, tolerance: 8e307 })[0];
   assert.ok(Number.isFinite(hugeButFinite.score));
   close(hugeButFinite.score, 4);
   assert.throws(() => searchPulleys({ center: Number.MAX_VALUE, length: 600,
     minTeeth: 24, maxTeeth: 24, tolerance: Number.MAX_VALUE }), /numerical range/);
   assert.throws(() => searchPulleys({ center: 200, length: 600,
-    minTeeth: 24, maxTeeth: 24, targetRatio: Number.MIN_VALUE }), /numerical range/);
+    minTeeth: 24, maxTeeth: 24, targetRatio: Number.MIN_VALUE, tolerance: 50 }), /numerical range/);
 });
 
 test('equivalent torque at the estimate boundary stays within the estimate after float roundoff', () => {

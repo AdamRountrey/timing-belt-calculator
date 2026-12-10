@@ -43,15 +43,16 @@ test('relative center error has four times ratio-error weight and is independent
   close(centerOnly.score, 4 * ratioOnly.score);
   close(centerOnly.score, .04);
   close(ratioOnly.score, .01);
-  const [smallTolerance] = searchPulleys({ ...pair, center: 198, targetRatio: 1, tolerance: .1 });
+  const [smallTolerance] = searchPulleys({ ...pair, center: 198, targetRatio: 1, tolerance: 2 });
   const [largeTolerance] = searchPulleys({ ...pair, center: 198, targetRatio: 1, tolerance: 10 });
   close(smallTolerance.score, largeTolerance.score);
-  assert.equal(smallTolerance.withinTolerance, false);
+  assert.equal(smallTolerance.withinTolerance, true);
   assert.equal(largeTolerance.withinTolerance, true);
+  assert.deepEqual(searchPulleys({ ...pair, center: 198, targetRatio: 1, tolerance: .1 }), []);
 });
 
 test('relative scoring scales with the mechanism and changes continuously near a target ratio', () => {
-  const settings = { center: 200, length: 585, minTeeth: 24, maxTeeth: 48, toothStep: 24, targetRatio: 2 };
+  const settings = { center: 200, length: 585, minTeeth: 24, maxTeeth: 48, toothStep: 24, targetRatio: 2, tolerance: 10 };
   const candidate = searchPulleys(settings).find(x => x.driver === 24 && x.driven === 48);
   const doubled = searchPulleys({ ...settings, center: 400, length: 1170, minTeeth: 48, maxTeeth: 96, toothStep: 48 })
     .find(x => x.driver === 48 && x.driven === 96);

@@ -49,15 +49,12 @@ test('load changes the recommendation and adds utilization without changing cent
   }
 });
 
-test('center tolerance remains primary, and load tiers precede score inside each center group', () => {
+test('center tolerance excludes every outside pair, and load tiers precede score among feasible pairs', () => {
   const results = searchPulleys({ ...options, tolerance: .01, load: { torqueNm: 5 } });
   assert.equal(results[0].withinTolerance, true);
   assert.equal(results[0].loadTier, 1);
-  const outsideWithinLoad = results.findIndex(candidate => !candidate.withinTolerance && candidate.loadTier === 0);
-  assert.ok(outsideWithinLoad > 0);
-  assert.ok(results.slice(0, outsideWithinLoad).some(candidate => candidate.withinTolerance && candidate.loadTier === 1));
-  const lastWithinCenter = results.findLastIndex(candidate => candidate.withinTolerance);
-  assert.ok(lastWithinCenter < outsideWithinLoad);
+  assert.ok(results.every(candidate => candidate.withinTolerance && Math.abs(candidate.delta) <= .01 + 1e-9));
+  assert.equal(results.some(candidate => candidate.loadTier === 0), false);
 
   const wide = searchPulleys({ ...options, load: { torqueNm: 5 } });
   assert.equal(wide[0].loadTier, 0);
@@ -66,7 +63,7 @@ test('center tolerance remains primary, and load tiers precede score inside each
 });
 
 test('driver and driven torque references produce the correct mirrored forces', () => {
-  const smallSearch = { center: 200, length: 600, minTeeth: 24, maxTeeth: 48, toothStep: 24 };
+  const smallSearch = { center: 200, length: 600, minTeeth: 24, maxTeeth: 48, toothStep: 24, tolerance: 50 };
   const fromDriver = searchPulleys({ ...smallSearch, load: { torqueNm: 2, reference: 'driver' } });
   const fromDriven = searchPulleys({ ...smallSearch, load: { torqueNm: 2, reference: 'driven' } });
   const input = fromDriver.find(candidate => candidate.driver === 24 && candidate.driven === 48);
