@@ -216,7 +216,7 @@ export function beltOptions(driver, driven, targetCenter, lengths) {
 }
 
 function spacingMetric(candidate) {
-  return candidate.delta === null ? candidate.center : Math.abs(candidate.delta);
+  return candidate.delta === null ? 0 : Math.abs(candidate.delta);
 }
 
 function compareBalancedCandidates(a, b) {
@@ -375,7 +375,8 @@ export function searchAvailablePulleys({ lengths, limit = 50, ...options } = {})
  * A target center enforces the hard +/-tolerance filter before ranking. With lengths:null,
  * enumerate every whole-tooth length in that window, up to 50,000 mm, before applying limit.
  * With center:null, lengths are required: delta/lengthError are null, there is no target filter
- * or center-error score, and spacing/ties prefer the smallest actual center (compact layout).
+ * or center-error score. Spacing requires an explicit target; without one, length only
+ * breaks otherwise equal rankings deterministically and does not imply a closer fit.
  * The ratio is fixed, so ratio priority is unavailable. Inventory validation is unchanged.
  */
 export function searchFixedPulleys({ driver, driven, center = null, lengths = null,
@@ -391,6 +392,9 @@ export function searchFixedPulleys({ driver, driven, center = null, lengths = nu
   if (sortBy === 'ratio') throw new RangeError('Ratio priority is unavailable when pulley sizes are fixed.');
   if (!['balanced', 'spacing', 'force'].includes(sortBy)) {
     throw new RangeError('Result priority must be balanced, spacing, or force for fixed pulleys.');
+  }
+  if (sortBy === 'spacing' && center === null) {
+    throw new RangeError('Spacing priority requires a target center distance for comparison.');
   }
   if (sortBy === 'force' && loadOptions === null) {
     throw new RangeError('Force priority requires a torque input.');

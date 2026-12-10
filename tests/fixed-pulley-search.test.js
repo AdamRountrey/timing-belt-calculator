@@ -82,10 +82,8 @@ test('force ranking evaluates every generated or inventory belt before the short
   }
 });
 
-test('center solving ranks compact spacing and load utilization without inventing target-center or ratio error', () => {
+test('targetless center solving ranks load utilization without inventing a preferred spacing or ratio error', () => {
   const options = { driver: 14, driven: 48, lengths: [500, 340, 450, 350, 400], load: { torqueNm: .3 } };
-  const spacing = searchFixedPulleys({ ...options, sortBy: 'spacing', tolerance: 0 });
-  assert.deepEqual(spacing.map(x => x.length), [340, 350, 400, 450, 500]);
   const balanced = searchFixedPulleys(options);
   const force = searchFixedPulleys({ ...options, sortBy: 'force' });
   assert.deepEqual(balanced.map(x => x.length), [450, 500, 350, 400, 340]);
@@ -97,8 +95,36 @@ test('center solving ranks compact spacing and load utilization without inventin
     assert.equal(candidate.score, .1 * (candidate.forceUtilization ?? 0));
   }
   const noLoad = searchFixedPulleys({ ...options, load: null });
-  assert.deepEqual(noLoad.map(x => x.length), spacing.map(x => x.length));
+  // With no target or load, these are equal-ranked choices; length gives stable display order only.
+  assert.deepEqual(noLoad.map(x => x.length), [340, 350, 400, 450, 500]);
   assert.ok(noLoad.every(x => x.score === 0 && !Object.hasOwn(x, 'loadTier')));
+});
+
+test('spacing means closest to the explicit target, and changing that target changes the winner', () => {
+  const options = { driver: 24, driven: 24, lengths: [510, 520, 530], tolerance: 10, sortBy: 'spacing' };
+  const at200 = searchFixedPulleys({ ...options, center: 200 });
+  assert.equal(at200[0].length, 520);
+  close(at200[0].center, 200);
+  assert.ok(at200.some(x => x.center < at200[0].center)); // A shorter layout is not a better fit.
+  const at204 = searchFixedPulleys({ ...options, center: 204 });
+  assert.equal(at204[0].length, 530);
+  close(at204[0].delta, 1);
+  const at196 = searchFixedPulleys({ ...options, center: 196 });
+  assert.equal(at196[0].length, 510);
+  close(at196[0].delta, -1);
+  const tied = searchFixedPulleys({ ...options, center: 200, lengths: [530, 510], tolerance: 5 });
+  assert.deepEqual(tied.map(x => x.length), [510, 530]);
+  close(Math.abs(tied[0].delta), Math.abs(tied[1].delta));
+  assert.deepEqual(searchFixedPulleys({ ...options, center: 200, lengths: [510, 530], tolerance: 5 }), tied);
+});
+
+test('spacing requires a comparison target even with empty or infeasible inventory', () => {
+  for (const lengths of [[], [5], [510, 520, 530]]) {
+    assert.throws(() => searchFixedPulleys({ driver: 24, driven: 24, lengths, sortBy: 'spacing' }),
+      /Spacing priority requires a target center distance/);
+    assert.throws(() => searchFixedPulleys({ driver: 24, driven: 24, center: null,
+      lengths, sortBy: 'spacing', load: { torqueNm: 2 } }), /target center distance/);
+  }
 });
 
 test('unsupported ratings remain last for Balanced and Force, including zero torque and a closer unsupported belt', () => {

@@ -50,6 +50,7 @@ let torqueUnit = Object.hasOwn(TORQUE_UNITS, fieldValue('torque-unit')) ? fieldV
 setFieldValue('torque-unit', torqueUnit);
 updateTorqueUnitLabel();
 $('use-inventory').checked = url.searchParams.get('available') === '1';
+$('compare-target').checked = url.searchParams.get('compare-target') === '1';
 initialPick = url.searchParams.get('pick');
 initialMount = url.searchParams.get('mount');
 
@@ -101,30 +102,36 @@ function readRankingLoad() {
     serviceFactor: number('service-factor', 'Load margin', 2, 10),
   };
 }
+function usesTargetCenter() {
+  return mode !== 'center' || $('compare-target').checked;
+}
 function updateSortControl(state = null) {
   const control = $('sort-by');
   const ratio = Number($('ratio').value);
   const hasRatio = mode === 'pulleys' && (state ? state.targetRatio !== null : $('ratio').value.trim() !== '' && Number.isFinite(ratio) && ratio >= 0.01 && ratio <= 100);
+  const hasSpacing = state ? state.center !== null : usesTargetCenter();
   let hasLoad = state ? state.load !== null : false;
   if (!state) {
     try { hasLoad = readRankingLoad() !== null; } catch { /* Invalid optional load disables Force order. */ }
   }
-  const availabilityKey = `${mode}:${hasRatio}:${hasLoad}`;
+  const availabilityKey = `${mode}:${hasSpacing}:${hasRatio}:${hasLoad}`;
   if (availabilityKey !== sortAvailabilityKey) {
     $('sort-status').hidden = true;
     $('sort-status').textContent = '';
     sortAvailabilityKey = availabilityKey;
   }
   control.querySelector('[value="ratio"]').disabled = !hasRatio;
+  control.querySelector('[value="spacing"]').disabled = !hasSpacing;
   control.querySelector('[value="force"]').disabled = !hasLoad;
   const ratioReason = mode === 'pulleys' ? 'Ratio order needs a desired ratio.' : 'Ratio is fixed by your pulley sizes.';
   $('sort-help').textContent = [
-    mode === 'center' ? 'Spacing puts the smallest center distance first; there is no target or tolerance in this mode.' : '',
+    !hasSpacing ? 'Enable “Compare with target spacing” to rank the closest fit to your layout.' : '',
     !hasRatio ? ratioReason : '',
     !hasLoad ? 'Enter valid torque and estimate assumptions to enable Force.' : '',
   ].filter(Boolean).join(' ');
   $('sort-help').hidden = !$('sort-help').textContent;
-  const unavailable = control.value === 'ratio' && !hasRatio ? ratioReason
+  const unavailable = control.value === 'spacing' && !hasSpacing ? 'Spacing order needs a target center distance.'
+    : control.value === 'ratio' && !hasRatio ? ratioReason
     : control.value === 'force' && !hasLoad ? 'Force order needs valid torque and estimate assumptions.' : '';
   if (unavailable || !Object.hasOwn(orderBadges, control.value)) {
     const previousOrder = control.options[control.selectedIndex]?.textContent ?? '';
@@ -145,12 +152,12 @@ function readInputs() {
   const lengths = available ? parseBeltLengths($('inventory').value) : [];
   if (available && !lengths.length) throw new Error('Enter at least one available belt length, or turn off “Use my available belts”.');
   if (lengths.some((length) => length > 50000)) throw new Error('Available belt lengths must be at most 50,000 mm.');
-  const state = { available, lengths, targetRatio: null };
+  const state = { available, lengths, center: null, targetRatio: null };
   if (mode !== 'pulleys') {
     state.driver = number('driver', 'Driver tooth count', 12, 200, true);
     state.driven = number('driven', 'Driven tooth count', 12, 200, true);
   }
-  if (mode !== 'center') {
+  if (usesTargetCenter()) {
     state.center = number('center', 'Center distance', 1, 25000);
     state.tolerance = number('tolerance', 'Center tolerance', 0, 100);
   }
@@ -180,11 +187,11 @@ function updateMode() {
   });
   $('pulley-inputs').hidden = mode === 'pulleys';
   $('search-inputs').hidden = mode !== 'pulleys';
-  $('center-field').hidden = mode === 'center';
-  $('tolerance-field').hidden = mode === 'center';
+  $('compare-target-field').hidden = mode !== 'center';
+  $('center-field').hidden = !usesTargetCenter();
+  $('tolerance-field').hidden = !usesTargetCenter();
   $('length-field').hidden = mode === 'belt' || $('use-inventory').checked;
   $('inventory-fields').hidden = !$('use-inventory').checked;
-  $('geometry-inputs').hidden = mode === 'center' && $('use-inventory').checked;
   $('result-order').hidden = false;
   updateSortControl();
   $('calculate-button').textContent = labels[mode];
@@ -224,17 +231,18 @@ async function calculate({ preserveSelection = false } = {}) {
       }
       candidates = searchFixedPulleys({ ...state, lengths: state.available ? state.lengths : null, limit: 30 });
     } else {
-      candidates = searchFixedPulleys({ ...state, center: null, limit: 30 });
+      // A supplied inventory contains at most 100 lengths. Show every feasible solved center.
+      candidates = searchFixedPulleys({ ...state, limit: 100 });
     }
     if (id !== calculationId) return;
     if (!candidates.length) {
       if (mode === 'pulleys') throw new Error(`No pulley combinations fit within ±${fmtTolerance(state.tolerance)} mm of the ${fmt(state.center)} mm target with ${state.available ? 'these belts' : 'this belt'} and the selected tooth range. Try another belt length, adjust the tooth range, or increase the center tolerance. The ${MIN_PITCH_CLEARANCE} mm flange allowance still applies.`);
-      if (mode === 'belt') throw new Error(`No ${state.available ? 'available' : 'whole-tooth'} belt lengths fit within ±${fmtTolerance(state.tolerance)} mm of the ${fmt(state.center)} mm target. ${state.available ? 'Add another belt length, adjust the target, or increase the center tolerance.' : 'Adjust the target or increase the center tolerance.'} The ${MIN_PITCH_CLEARANCE} mm flange allowance still applies.`);
+      if (state.center !== null) throw new Error(`No ${state.available ? 'available' : 'whole-tooth'} belt lengths fit within ±${fmtTolerance(state.tolerance)} mm of the ${fmt(state.center)} mm target. ${state.available ? 'Add another belt length, adjust the target, or increase the center tolerance.' : mode === 'center' ? 'Adjust the belt length, target, or tolerance, or turn off target comparison to solve without a layout constraint.' : 'Adjust the target or increase the center tolerance.'} The ${MIN_PITCH_CLEARANCE} mm flange allowance still applies.`);
       throw new Error(state.available ? `None of these belts can fit the selected pulleys or search range with the ${MIN_PITCH_CLEARANCE} mm flange allowance. Add a longer belt or reduce the pulley sizes.` : `This belt is too short for the selected pulleys and ${MIN_PITCH_CLEARANCE} mm flange allowance. Try a longer belt or smaller pulleys.`);
     }
     inputState = state;
     theoreticalLength = required;
-    targetCenter = mode === 'center' ? null : state.center;
+    targetCenter = state.center;
     const recommended = candidates[0];
     recommendedKey = key(recommended);
     // Every solve mode ranks its full feasible candidate set before the shortlist limit.
@@ -272,22 +280,36 @@ async function calculate({ preserveSelection = false } = {}) {
 }
 function renderOptions() {
   const pulleyMode = mode === 'pulleys';
+  const hasTarget = targetCenter !== null;
+  const hasRatedLoad = inputState.load !== null && rows.some(row => row.forceUtilization !== null && row.forceUtilization !== undefined);
+  const hasRankingBasis = hasTarget || pulleyMode || hasRatedLoad;
   let loadInput = null;
   try { loadInput = readTorqueInput(); } catch { /* The torque panel reports invalid optional input. */ }
   $('options-title').textContent = pulleyMode ? 'Pulley & belt combinations' : inputState.available ? 'Your available belts' : mode === 'center' ? 'Center distance result' : 'Nearby belt lengths';
   const sortBy = inputState.sortBy ?? 'balanced';
   const orderDescriptions = {
-    balanced: `${inputState.load ? 'Within the estimated force limit first. ' : ''}${mode === 'center' ? inputState.load ? 'Then lower force utilization, with smaller centers breaking ties.' : 'Smallest center distance first while no torque is entered.' : `The weighted score balances spacing${pulleyMode ? ', ratio,' : ''} and available force utilization.`}`,
-    spacing: `${mode === 'center' ? 'Smallest center distance' : 'Smallest absolute center offset'} first. Check force warnings when choosing an option.`,
+    balanced: hasRankingBasis ? `${inputState.load ? 'Prefers options within the rough force limit. ' : ''}${hasTarget ? `Balances spacing${pulleyMode ? ', ratio,' : ''} and available force utilization${inputState.load ? ' within each force group' : ''}.` : 'Ranks by force utilization within each group; equal choices are listed by belt length.'}` : 'No comparison target or usable force estimate; options are listed by belt length, without a best-fit recommendation.',
+    spacing: 'Smallest absolute center offset first, on either side of the target. Ratio and force do not override a closer fit.',
     ratio: 'Smallest relative ratio error first. Check force warnings when choosing an option.',
     force: 'Lowest estimated force utilization first; options without an estimate follow.',
   };
-  $('options-description').textContent = `${mode === 'center' ? 'Each belt gives its own ideal center distance.' : `Only options within ±${fmtTolerance(inputState.tolerance)} mm of the target are included.`} ${orderDescriptions[sortBy]}${pulleyMode && inputState.targetRatio !== null ? ` Target ratio: ${fmt(inputState.targetRatio, 3)}:1.` : ''}`;
-  $('option-count').textContent = `${rows.length}${rows.length === 30 ? ' BEST' : ''} OPTIONS`;
-  const headers = pulleyMode ? ['Driver / driven', 'Belt (mm)', 'Ratio', 'Center (mm)', 'Δ center (mm)', ''] : ['Belt (mm)', 'Belt teeth', 'Center (mm)', ...(mode === 'center' ? [] : ['Δ center (mm)']), ''];
+  $('options-description').textContent = `${hasTarget ? `Only options within ±${fmtTolerance(inputState.tolerance)} mm of the ${fmt(targetCenter)} mm target are included.` : 'Each belt gives its own ideal center distance.'} ${orderDescriptions[sortBy]}${pulleyMode && inputState.targetRatio !== null ? ` Target ratio: ${fmt(inputState.targetRatio, 3)}:1.` : ''}`;
+  const first = rows[0];
+  const recommendationNotes = [];
+  if (inputState.load && !hasRatedLoad) recommendationNotes.push('None of these options has a supported force estimate; their load capacity cannot be ranked.');
+  else if (inputState.load && !rows.some(row => row.loadTier === 0)) recommendationNotes.push('None of the displayed options has a force estimate within the rough limit. Review the load before choosing one.');
+  else if (first.loadTier === 1) recommendationNotes.push('The first option exceeds the rough force limit. Review its load before choosing it.');
+  else if (first.loadTier === 2) recommendationNotes.push('The first option has no supported force estimate; its load capacity is unknown.');
+  if (pulleyMode && inputState.targetRatio !== null && first.ratioError > 0) {
+    recommendationNotes.push(`First option: ${fmt(first.ratio, 3)}:1, ${ratioErrorLabel(first.ratioError).toLowerCase()}. ${sortBy === 'balanced' && inputState.load ? 'Balanced gives force-limit screening priority over the weighted fit and ratio score.' : sortBy === 'spacing' || sortBy === 'force' ? 'This order prioritizes its selected criterion over ratio.' : ''}`.trim());
+  }
+  $('recommendation-note').textContent = recommendationNotes.join(' ');
+  $('recommendation-note').hidden = recommendationNotes.length === 0;
+  $('option-count').textContent = `${rows.length}${rows.length === 30 && mode !== 'center' && hasRankingBasis ? ' BEST' : ''} ${rows.length === 1 ? 'OPTION' : 'OPTIONS'}`;
+  const headers = pulleyMode ? ['Driver / driven', 'Belt (mm)', 'Ratio', 'Center (mm)', 'Δ center (mm)', ''] : ['Belt (mm)', 'Belt teeth', 'Center (mm)', ...(hasTarget ? ['Δ center (mm)'] : []), ''];
   if (loadInput !== null) headers.splice(headers.length - 1, 0, 'Force / est. limit (N)');
   const headerHints = { 'Driver / driven': 'pulley', 'Belt (mm)': 'length', 'Ratio': 'ratio', 'Center (mm)': 'ideal', 'Δ center (mm)': 'offset', 'Force / est. limit (N)': 'limit' };
-  const sortedHeader = { spacing: mode === 'center' ? 'Center (mm)' : 'Δ center (mm)', ratio: 'Ratio', force: 'Force / est. limit (N)' }[sortBy];
+  const sortedHeader = { spacing: 'Δ center (mm)', ratio: 'Ratio', force: 'Force / est. limit (N)' }[sortBy];
   $('options-head').innerHTML = `<tr>${headers.map((label) => `<th scope="col"${headerHints[label] ? ` data-hint="${headerHints[label]}"` : ''}${label === sortedHeader ? ' aria-sort="other"' : ''}>${label}</th>`).join('')}</tr>`;
   enhanceHints($('options-head'));
   $('options-body').innerHTML = rows.map((row, i) => {
@@ -297,12 +319,17 @@ function renderOptions() {
       catch { fitState = 'unavailable'; }
     }
     const fitNames = { loose: 'Loose at target', matched: 'Pitch match at target', tight: 'Tight at target', unavailable: 'Too close at target' };
-    const offsetIndex = pulleyMode ? 4 : mode === 'belt' ? 3 : -1;
+    const offsetIndex = pulleyMode ? 4 : hasTarget ? 3 : -1;
     const cells = pulleyMode
       ? [`${row.driver}T / ${row.driven}T`, fmt(row.length, 0), `${fmt(row.ratio, 3)}:1`, fmt(row.center), signed(row.delta)]
-      : [fmt(row.length, 0), fmt(row.teeth, 0), fmt(row.center), ...(mode === 'center' ? [] : [signed(row.delta)])];
+      : [fmt(row.length, 0), fmt(row.teeth, 0), fmt(row.center), ...(hasTarget ? [signed(row.delta)] : [])];
     if (pulleyMode && inputState.targetRatio !== null) cells[2] += `<small class="ratio-error">${ratioErrorLabel(row.ratioError).replace('<', '&lt;')}</small>`;
-    if (key(row) === recommendedKey) cells[0] += `<span class="recommendation-badge">${sortBy === 'force' && row.forceUtilization === null ? 'No force estimate' : sortBy === 'spacing' && mode === 'center' ? 'Smallest spacing' : orderBadges[sortBy]}</span>`;
+    if (hasRankingBasis && key(row) === recommendedKey) {
+      const badge = sortBy === 'balanced' && row.loadTier === 1 ? 'Top ranked · over estimate'
+        : sortBy === 'balanced' && row.loadTier === 2 ? 'Best fit · no estimate'
+        : sortBy === 'force' && row.forceUtilization === null ? 'No force estimate' : orderBadges[sortBy];
+      cells[0] += `<span class="recommendation-badge">${badge}</span>`;
+    }
     if (loadInput !== null) {
       const forceN = torqueLoad(row.driver, row.driven, loadInput.torqueNm, loadInput.reference).forceN;
       const { estimate, utilization } = compareForce(row, forceN);
@@ -336,7 +363,7 @@ function selectRow(row) {
   if (mode === 'belt') notes.push(theoreticalLength === null
     ? `The target is too close for the flange allowance; this belt fits at the shown ideal center within your tolerance.`
     : `Calculated path at your ${fmt(targetCenter)} mm target: ${fmt(theoreticalLength, 3)} mm. Selected belt: ${fmt(row.length, 0)} mm.`);
-  if (mode !== 'center') {
+  if (targetCenter !== null) {
     notes.push(`This combination is within your ±${fmtTolerance(inputState.tolerance)} mm center tolerance.`);
     if (inputState.targetRatio) notes.push(`${ratioErrorLabel(row.ratioError)} (${fmt(inputState.targetRatio, 3)}:1).`);
   }
@@ -501,6 +528,7 @@ function setupURL() {
   share.searchParams.set('mode', mode);
   for (const id of fields) share.searchParams.set(id, fieldValue(id));
   share.searchParams.set('available', $('use-inventory').checked ? '1' : '0');
+  share.searchParams.set('compare-target', $('compare-target').checked ? '1' : '0');
   if (selected) share.searchParams.set('pick', key(selected));
   share.searchParams.set('mount', $('mount-center').value);
   if ($('explanation-mode').value !== 'off') share.searchParams.set('explain', $('explanation-mode').value);
@@ -511,7 +539,6 @@ document.querySelectorAll('[data-mode]').forEach((button) => button.addEventList
     $('driver').value = selected.driver;
     $('driven').value = selected.driven;
     $('length').value = selected.length;
-    if (mode === 'center') $('center').value = String(selected.center);
   }
   mode = button.dataset.mode;
   geometryDirty = true;
