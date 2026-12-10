@@ -49,22 +49,25 @@ export function estimateForceLimit(driver, driven, center, length,
   const engagementFactor = fullTeeth >= 6 ? 1 : ({ 3: .4, 4: .6, 5: .8 }[fullTeeth] ?? 0);
   const row = RATINGS.find(rating => rating.rpm >= maxRpm);
   const smallPulleyTeeth = Math.min(driver, driven);
+  // Explicit geometry concerns are distinct from missing table/length coverage.
+  const screeningConcern = fullTeeth <= 2 || geometry.smallWrapDeg + 1e-9 < 60;
   const result = {
     supported: false, reason: '', limitN: null, referenceForceN: null,
+    screeningConcern,
     fullTeeth, teethInMesh: geometry.teethInMesh, engagementFactor,
     maxRpm, referenceRpm: row.rpm, serviceFactor, widthFactor: 1.89, lengthFactor: .8,
     smallPulleyTeeth, bracketTeeth: [], tableTeeth: null, referenceTorqueNm: null,
     sourceUrl: SOURCE_URL, caveat: CAVEAT,
   };
-  if (length < 350) {
-    return { ...result, reason: 'No estimate for belts shorter than 350 mm.' };
-  }
   if (fullTeeth <= 2) {
     return { ...result, reason: 'No estimate with fewer than three full teeth engaged on the smaller pulley.' };
   }
   // Gates design guidance (printed p. 68) recommends at least 60 degrees on loaded pulleys.
   if (geometry.smallWrapDeg + 1e-9 < 60) {
     return { ...result, reason: 'No estimate below the recommended minimum 60° wrap on the smaller pulley.' };
+  }
+  if (length < 350) {
+    return { ...result, reason: 'No estimate for belts shorter than 350 mm.' };
   }
   const maximumTeeth = TEETH[row.torque.length - 1];
   if (smallPulleyTeeth < TEETH[0] || smallPulleyTeeth > maximumTeeth) {

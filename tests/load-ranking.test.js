@@ -10,6 +10,7 @@ function close(actual, expected, tolerance = 1e-9) {
 
 const options = { center: 200, length: 600, targetRatio: 2, minTeeth: 18, maxTeeth: 80, tolerance: 2 };
 const key = candidate => `${candidate.driver}/${candidate.driven}/${candidate.length}`;
+const screeningOrder = candidate => candidate.forceScreeningConcern ? 3 : ({ 0: 0, 2: 1, 1: 2 }[candidate.loadTier] ?? 0);
 
 test('omitted and null loads produce identical no-load results, fields, and relative-error scores', () => {
   const legacy = searchPulleys(options);
@@ -79,7 +80,7 @@ test('driver and driven torque references produce the correct mirrored forces', 
   close(input.forceLimitN, expectedLimit);
 });
 
-test('zero torque is valid and unsupported estimates remain a distinct last tier', () => {
+test('zero torque is valid and unknown estimates remain distinct from supported low load', () => {
   const results = searchPulleys({ ...options, minTeeth: 24, maxTeeth: 48,
     load: { torqueNm: 0, maxRpm: 10000 } });
   const supported = results.filter(candidate => candidate.withinTolerance && candidate.loadTier === 0);
@@ -96,11 +97,13 @@ test('zero torque is valid and unsupported estimates remain a distinct last tier
   const shortBelt = { center: 100, length: 340, minTeeth: 18, maxTeeth: 30, targetRatio: 2 };
   const legacy = searchPulleys(shortBelt);
   const unknown = searchPulleys({ ...shortBelt, load: { torqueNm: 2 } });
-  const withoutLoadFields = unknown.map(({ loadTier, forceN, forceLimitN, forceUtilization, loadScore, ...candidate }) => {
+  const withoutLoadFields = unknown.map(({ loadTier, forceN, forceLimitN, forceUtilization,
+    forceScreeningConcern, loadScore, ...candidate }) => {
     assert.equal(loadTier, 2);
     assert.ok(Number.isFinite(forceN));
     assert.equal(forceLimitN, null);
     assert.equal(forceUtilization, null);
+    assert.equal(forceScreeningConcern, false);
     assert.equal(loadScore, 0);
     return candidate;
   });
@@ -114,10 +117,11 @@ test('multi-belt search applies load ranking before every shortlist and returns 
   assert.equal(key(best[0]), '28/55/610');
   const all = lengths.flatMap(length => searchPulleys({ ...options, length, load }));
   all.sort((a, b) => Number(b.withinTolerance) - Number(a.withinTolerance)
-    || a.loadTier - b.loadTier
+    || screeningOrder(a) - screeningOrder(b)
     || Math.round(a.score * 1e12) - Math.round(b.score * 1e12)
     || Math.round(Math.abs(a.delta) * 1e9) - Math.round(Math.abs(b.delta) * 1e9)
     || a.ratioError - b.ratioError
+    || (a.loadTier === 2 && b.loadTier === 2 ? a.forceN - b.forceN : 0)
     || a.driver + a.driven - b.driver - b.driven || a.driver - b.driver || a.length - b.length);
   assert.deepEqual(best, all.slice(0, 1));
   assert.deepEqual(searchAvailablePulleys({ ...options, lengths, load, limit: 12 }), all.slice(0, 12));

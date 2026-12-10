@@ -127,7 +127,7 @@ test('spacing requires a comparison target even with empty or infeasible invento
   }
 });
 
-test('unsupported ratings remain last for Balanced and Force, including zero torque and a closer unsupported belt', () => {
+test('within-estimate options precede missing coverage for Balanced and Force, including zero torque', () => {
   for (const torqueNm of [0, .3]) {
     const options = { driver: 24, driven: 24, center: 100, tolerance: 50, load: { torqueNm } };
     const spacing = searchFixedPulleys({ ...options, sortBy: 'spacing' });

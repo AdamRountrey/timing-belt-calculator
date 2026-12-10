@@ -219,16 +219,26 @@ function spacingMetric(candidate) {
   return candidate.delta === null ? 0 : Math.abs(candidate.delta);
 }
 
+function balancedScreeningPriority(candidate) {
+  if (candidate.forceScreeningConcern) return 3;
+  if (candidate.loadTier === 2) return 1; // Coverage gap: capacity still needs verification.
+  if (candidate.loadTier === 1) return 2; // Known to exceed the screening estimate.
+  return 0;
+}
+
 function compareBalancedCandidates(a, b) {
   if (a.withinTolerance !== b.withinTolerance) return a.withinTolerance ? -1 : 1;
-  const loadTierDifference = (a.loadTier ?? 0) - (b.loadTier ?? 0);
-  if (loadTierDifference !== 0) return loadTierDifference;
+  const screeningDifference = balancedScreeningPriority(a) - balancedScreeningPriority(b);
+  if (screeningDifference !== 0) return screeningDifference;
   // Fixed bins suppress floating-point noise without a nontransitive epsilon comparator.
   const scoreA = Number(a.score.toFixed(12));
   const scoreB = Number(b.score.toFixed(12));
   const centerErrorA = Number(spacingMetric(a).toFixed(9));
   const centerErrorB = Number(spacingMetric(b).toFixed(9));
+  const unassessedForceDifference = a.loadTier === 2 && b.loadTier === 2
+    && Number.isFinite(a.forceN) && Number.isFinite(b.forceN) ? a.forceN - b.forceN : 0;
   return scoreA - scoreB || centerErrorA - centerErrorB || a.ratioError - b.ratioError
+    || unassessedForceDifference
     || a.driver + a.driven - b.driver - b.driven || a.driver - b.driver || a.length - b.length;
 }
 
@@ -281,6 +291,7 @@ function addCandidateLoad(candidate, loadOptions) {
   Object.assign(candidate, {
     loadTier: utilization === null ? 2 : utilization <= 1 ? 0 : 1,
     forceN, forceLimitN: estimate.limitN, forceUtilization: utilization,
+    forceScreeningConcern: estimate.screeningConcern === true,
     loadScore, score: candidate.score + loadScore,
   });
   if (!Number.isFinite(candidate.score)) throw new RangeError('Load score exceeds the supported numerical range.');
@@ -293,8 +304,10 @@ function addCandidateLoad(candidate, loadOptions) {
  * Its hard filter allows 1e-12 roundoff; null leaves the desired ratio unconstrained.
  * Balanced score = 4 * |center error| / target center
  * + relative ratio error. Both errors are fractions of their targets; center error has 4x weight.
- * With load, rank supported/within-estimate, supported/over-estimate, then unsupported;
- * add 0.1x utilization to the score (zero when no estimate is available).
+ * With load, prefer within-estimate, then missing rating coverage, then over-estimate,
+ * then explicit engagement/wrap concerns. Missing coverage does not establish adequate capacity.
+ * Add 0.1x utilization when assessed; otherwise rank by geometry, then lower known force
+ * for equivalent geometry, without inventing a capacity or utilization value.
  * Ties prefer smaller center error, then ratio error, then deterministic tooth counts and belt length.
  * sortBy overrides the primary metric across all candidates; balanced ordering resolves its ties.
  */

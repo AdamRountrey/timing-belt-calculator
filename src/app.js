@@ -327,7 +327,7 @@ function renderOptions() {
   $('options-title').textContent = pulleyMode ? 'Pulley & belt combinations' : inputState.available ? 'Your available belts' : mode === 'center' ? 'Center distance result' : 'Nearby belt lengths';
   const sortBy = inputState.sortBy ?? 'balanced';
   const orderDescriptions = {
-    balanced: hasRankingBasis ? `${inputState.load ? 'Prefers options within the rough force limit. ' : ''}${hasTarget ? `Balances spacing${pulleyMode ? ', ratio,' : ''} and available force utilization${inputState.load ? ' within each force group' : ''}.` : 'Ranks by force utilization within each group; equal choices are listed by belt length.'}` : 'No comparison target or usable force estimate; options are listed by belt length, without a best-fit recommendation.',
+    balanced: hasRankingBasis ? `${inputState.load ? 'Within the rough limit first, then unverified capacity, then exceeded limits; engagement concerns follow. ' : ''}${hasTarget ? `Balances spacing${pulleyMode ? ', ratio,' : ''} and available force utilization${inputState.load ? ' within each group' : ''}.` : 'Ranks by force utilization within each group; equal choices are listed by belt length.'}` : inputState.load ? 'No target or supported force estimate. Options with engagement concerns follow other unverified options; each group is listed by belt length, without a capacity recommendation.' : 'No comparison target or usable force estimate; options are listed by belt length, without a best-fit recommendation.',
     spacing: 'Smallest absolute center offset first, on either side of the target, within the allowed limits. Force does not override a closer fit.',
     ratio: 'Smallest relative ratio error first. Check force warnings when choosing an option.',
     force: 'Lowest estimated force utilization first; options without an estimate follow.',
@@ -335,16 +335,22 @@ function renderOptions() {
   $('options-description').textContent = `${hasTarget ? `Only options within ±${fmtTolerance(inputState.tolerance)} mm of the ${fmt(targetCenter)} mm target are included.` : 'Each belt gives its own ideal center distance.'}${ratioConstraintLabel(inputState) ? ` Accepted ratio: ${ratioConstraintLabel(inputState)}.` : ''} ${orderDescriptions[sortBy]}${pulleyMode && inputState.targetRatio !== null ? ` Target ratio: ${fmt(inputState.targetRatio, 3)}:1.` : ''}`;
   const first = rows[0];
   const recommendationNotes = [];
-  if (inputState.load && !hasRatedLoad) recommendationNotes.push('None of these options has a supported force estimate; their load capacity cannot be ranked.');
-  else if (inputState.load && !rows.some(row => row.loadTier === 0)) recommendationNotes.push('None of the displayed options has a force estimate within the rough limit. Review the load before choosing one.');
+  if (inputState.load && !rows.some(row => row.loadTier === 0)) recommendationNotes.push('None of the displayed options has a force estimate within the rough limit.');
+  if (first.forceScreeningConcern) recommendationNotes.push('The first option has insufficient tooth engagement or wrap. Review the geometry before assessing capacity.');
   else if (first.loadTier === 1) recommendationNotes.push('The first option exceeds the rough force limit. Review its load before choosing it.');
-  else if (first.loadTier === 2) recommendationNotes.push('The first option has no supported force estimate; its load capacity is unknown.');
+  else if (first.loadTier === 2) {
+    const { estimate } = compareForce(first, first.forceN);
+    recommendationNotes.push(`The first option fits your inputs but its capacity is unverified. ${estimate.reason} Verify capacity against your belt manufacturer’s data.`);
+    if (sortBy === 'balanced') recommendationNotes.push(hasTarget || pulleyMode
+      ? 'Unverified options are ranked by fit, with lower calculated force breaking equal-fit ties; lower force does not establish adequate capacity.'
+      : 'Unverified options have no capacity ranking; equal screening status is listed by belt length.');
+  } else if (inputState.load && !hasRatedLoad) recommendationNotes.push('Load capacity cannot be ranked without supported force estimates.');
   if (pulleyMode && inputState.targetRatio !== null && first.ratioError > 0) {
     recommendationNotes.push(`First option: ${fmt(first.ratio, 3)}:1, ${ratioErrorLabel(first.ratioError).toLowerCase()}. ${sortBy === 'balanced' && inputState.load ? 'Within the allowed limits, Balanced gives force-limit screening priority over the weighted fit and ratio score.' : sortBy === 'spacing' || sortBy === 'force' ? inputState.ratioTolerance === null ? 'No ratio-error limit is set; this order can depart substantially from the desired ratio.' : 'This order prioritizes its selected criterion within the allowed ratio range.' : ''}`.trim());
   }
   $('recommendation-note').textContent = recommendationNotes.join(' ');
   $('recommendation-note').hidden = recommendationNotes.length === 0;
-  $('option-count').textContent = `${rows.length}${rows.length === 30 && mode !== 'center' && hasRankingBasis ? ' BEST' : ''} ${rows.length === 1 ? 'OPTION' : 'OPTIONS'}`;
+  $('option-count').textContent = `${rows.length}${rows.length === 30 && mode !== 'center' && hasRankingBasis ? ' RANKED' : ''} ${rows.length === 1 ? 'OPTION' : 'OPTIONS'}`;
   const headers = pulleyMode ? ['Driver / driven', 'Belt (mm)', 'Ratio', 'Center (mm)', 'Δ center (mm)', ''] : ['Belt (mm)', 'Belt teeth', 'Center (mm)', ...(hasTarget ? ['Δ center (mm)'] : []), ''];
   if (loadInput !== null) headers.splice(headers.length - 1, 0, 'Force / est. limit (N)');
   const headerHints = { 'Driver / driven': 'pulley', 'Belt (mm)': 'length', 'Ratio': 'ratio', 'Center (mm)': 'ideal', 'Δ center (mm)': 'offset', 'Force / est. limit (N)': 'limit' };
@@ -364,15 +370,16 @@ function renderOptions() {
       : [fmt(row.length, 0), fmt(row.teeth, 0), fmt(row.center), ...(hasTarget ? [signed(row.delta)] : [])];
     if (pulleyMode && inputState.targetRatio !== null) cells[2] += `<small class="ratio-error">${ratioErrorLabel(row.ratioError).replace('<', '&lt;')}</small>`;
     if (hasRankingBasis && key(row) === recommendedKey) {
-      const badge = sortBy === 'balanced' && row.loadTier === 1 ? 'Top ranked · over estimate'
-        : sortBy === 'balanced' && row.loadTier === 2 ? 'Best fit · no estimate'
+      const badge = sortBy === 'balanced' && row.forceScreeningConcern ? 'Review engagement'
+        : sortBy === 'balanced' && row.loadTier === 1 ? 'Top ranked · over estimate'
+        : sortBy === 'balanced' && row.loadTier === 2 ? 'Best fit · capacity unverified'
         : sortBy === 'force' && row.forceUtilization === null ? 'No force estimate' : orderBadges[sortBy];
       cells[0] += `<span class="recommendation-badge">${badge}</span>`;
     }
     if (loadInput !== null) {
       const forceN = torqueLoad(row.driver, row.driven, loadInput.torqueNm, loadInput.reference).forceN;
       const { estimate, utilization } = compareForce(row, forceN);
-      cells.push(`<span class="force-values">${fmt(forceN, 1)} / ${estimate.supported ? `~${fmt(estimate.limitN, 1)}` : '—'}</span><span class="force-badge" data-load="${utilization.state}">${estimate.supported ? `${fmt(utilization.ratio * 100, 1)}% · ${loadStateName(utilization.state)}` : 'No estimate'}</span>`);
+      cells.push(`<span class="force-values">${fmt(forceN, 1)} / ${estimate.supported ? `~${fmt(estimate.limitN, 1)}` : '—'}</span><span class="force-badge" data-load="${utilization.state}">${estimate.supported ? `${fmt(utilization.ratio * 100, 1)}% · ${loadStateName(utilization.state)}` : estimate.screeningConcern ? 'No estimate · check engagement' : 'No estimate'}</span>`);
     }
     return `<tr data-row="${i}"${fitState ? ` data-fit="${fitState}" class="option-fit-${fitState}"` : ''}>${cells.map((cell, j) => j === offsetIndex
       ? `<td class="offset-cell"><span>${cell}</span><span class="fit-state ${fitState}">${fitNames[fitState]}</span></td>`

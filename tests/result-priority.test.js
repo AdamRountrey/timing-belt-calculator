@@ -6,13 +6,16 @@ const defaults = { center: 200, length: 580, targetRatio: 4, minTeeth: 18, maxTe
   tolerance: 2, load: { torqueNm: 2 } };
 const key = candidate => `${candidate.driver}/${candidate.driven}/${candidate.length}`;
 const rounded = (value, places) => Number(value.toFixed(places));
+const screeningOrder = candidate => candidate.forceScreeningConcern ? 3 : ({ 0: 0, 2: 1, 1: 2 }[candidate.loadTier] ?? 0);
 
 function balancedOrder(a, b) {
   return Number(b.withinTolerance) - Number(a.withinTolerance)
-    || (a.loadTier ?? 0) - (b.loadTier ?? 0)
+    || screeningOrder(a) - screeningOrder(b)
     || rounded(a.score, 12) - rounded(b.score, 12)
     || rounded(Math.abs(a.delta), 9) - rounded(Math.abs(b.delta), 9)
-    || a.ratioError - b.ratioError || a.driver + a.driven - b.driver - b.driven
+    || a.ratioError - b.ratioError
+    || (a.loadTier === 2 && b.loadTier === 2 ? a.forceN - b.forceN : 0)
+    || a.driver + a.driven - b.driver - b.driven
     || a.driver - b.driver || a.length - b.length;
 }
 
