@@ -1,5 +1,7 @@
 # Timing Belt Calculator
 
+## [Open the live calculator →](https://adamrountrey.github.io/timing-belt-calculator/)
+
 A static HTD 5M belt-drive calculator for robotics and mechanical design. Select the quantity to solve, enter your known dimensions, and inspect the drive in an interactive 3D viewer.
 
 - **Belt length:** calculate pitch length from pulley tooth counts and center distance, then compare nearby whole-tooth belts and their required center distances.
@@ -32,18 +34,6 @@ node serve.mjs --dist
 ```
 
 The build produces `dist/`, containing just the deployable static app. Equivalent npm commands are `npm run dev`, `npm test`, `npm run build`, and `npm run preview`.
-
-## Deploy to GitHub Pages
-
-1. Add this folder's contents to the root of a GitHub repository, including the hidden `.github` directory.
-2. Push the repository's `main` branch to GitHub. If your default branch has another name, change `branches: [main]` in `.github/workflows/pages.yml`.
-3. In the repository, open **Settings → Pages** and choose **GitHub Actions** as the source.
-4. Open **Actions → Test and deploy to GitHub Pages → Run workflow**. Later pushes to `main` run it automatically.
-5. After deployment, use the URL shown by the deployment job or the repository's Pages settings.
-
-The workflow runs the calculation tests before publishing. All asset paths are relative, so both `https://username.github.io/` and `https://username.github.io/repository/` hosting work. There is no backend, account setup, API key, CDN request, or runtime dependency download. Three.js and its MIT license are bundled under `vendor/three/`.
-
-You can also publish `dist/` with any static file host. See the [GitHub Pages custom workflow documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) for repository configuration details.
 
 ## Calculation model
 
