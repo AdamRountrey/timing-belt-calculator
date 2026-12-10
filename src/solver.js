@@ -289,6 +289,8 @@ function addCandidateLoad(candidate, loadOptions) {
 /**
  * Exhaustive integer tooth-pair search. Ratio is driven / driver (input RPM / output RPM).
  * Only centers within tolerance are feasible, with a 1e-9 mm numerical allowance.
+ * Optional ratioTolerance is a relative fraction of targetRatio (0.1 means +/-10%).
+ * Its hard filter allows 1e-12 roundoff; null leaves the desired ratio unconstrained.
  * Balanced score = 4 * |center error| / target center
  * + relative ratio error. Both errors are fractions of their targets; center error has 4x weight.
  * With load, rank supported/within-estimate, supported/over-estimate, then unsupported;
@@ -296,7 +298,7 @@ function addCandidateLoad(candidate, loadOptions) {
  * Ties prefer smaller center error, then ratio error, then deterministic tooth counts and belt length.
  * sortBy overrides the primary metric across all candidates; balanced ordering resolves its ties.
  */
-export function searchPulleys({ center, length, targetRatio = null, minTeeth = 18,
+export function searchPulleys({ center, length, targetRatio = null, ratioTolerance = null, minTeeth = 18,
   maxTeeth = 80, tolerance = 2, toothStep = 1, load = null, sortBy = 'balanced' } = {}) {
   positive(center, 'Target center distance');
   beltPitchLength(length);
@@ -311,6 +313,9 @@ export function searchPulleys({ center, length, targetRatio = null, minTeeth = 1
     throw new RangeError('Center tolerance must be a finite, nonnegative number.');
   }
   if (targetRatio !== null) positive(targetRatio, 'Target ratio');
+  if (ratioTolerance !== null && (!Number.isFinite(ratioTolerance) || ratioTolerance < 0)) {
+    throw new RangeError('Ratio tolerance must be null or a finite, nonnegative fraction of the target ratio.');
+  }
   const loadOptions = searchLoadOptions(load);
   if (!['balanced', 'spacing', 'ratio', 'force'].includes(sortBy)) {
     throw new RangeError('Result priority must be balanced, spacing, ratio, or force.');
@@ -335,6 +340,7 @@ export function searchPulleys({ center, length, targetRatio = null, minTeeth = 1
       if (!withinTolerance) continue;
       const ratio = driven / driver;
       const ratioError = targetRatio === null ? 0 : Math.abs(ratio - targetRatio) / targetRatio;
+      if (targetRatio !== null && ratioTolerance !== null && ratioError > ratioTolerance + 1e-12) continue;
       const score = CENTER_ERROR_WEIGHT * (Math.abs(delta) / center) + ratioError;
       if (!Number.isFinite(score)) throw new RangeError('Search inputs exceed the supported numerical range.');
       const candidate = { driver, driven, center: actualCenter, delta, ratio, ratioError,
