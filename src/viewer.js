@@ -529,8 +529,10 @@ export class DriveViewer {
     }
     const reference = this.load?.reference || 'driver';
     const radius = reference === 'driver' ? g.r1 : g.r2;
+    const sourceUnit = Object.hasOwn(TORQUE_UNITS, this.load?.torqueUnit) ? this.load.torqueUnit : 'nm';
+    const normalization = sourceUnit === 'ft-lb' ? 'Converted from ft·lbf to N·m for F = τ / r: ' : '';
     const numeric = this.load
-      ? `${reference === 'driver' ? 'Driver' : 'Driven'} torque ${this.load.torqueNm.toFixed(3)} N·m ÷ pitch radius ${(radius / 1000).toFixed(5)} m = ${this.load.forceN.toFixed(2)} N.`
+      ? `${normalization}${reference === 'driver' ? 'Driver' : 'Driven'} torque ${this.load.torqueNm.toFixed(3)} N·m ÷ pitch radius ${(radius / 1000).toFixed(5)} m = ${this.load.forceN.toFixed(2)} N.`
       : `Enter a shaft torque to show a numeric force. The driver pitch radius is ${(radius / 1000).toFixed(5)} m.`;
     return `Net tangential force is F = τ / r. ${numeric} It is tight-side minus slack-side tension, not either span’s total tension. The arrow represents an equivalent clockwise tangential force at the pitch radius; its length does not represent magnitude.`;
   }

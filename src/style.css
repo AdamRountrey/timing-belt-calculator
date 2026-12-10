@@ -119,6 +119,7 @@ th .hint-button { width: 18px; height: 18px; min-width: 18px; font-size: 11px; }
 .result-order .hint-label-row > label { flex: none; }
 .result-order > select { width: auto; min-width: 145px; padding: 8px 30px 8px 10px; font-size: .8125rem; }
 .result-order .sort-status { flex-basis: 100%; margin: 0; color: #8a5a21; font-size: .8125rem; line-height: 1.5; }
+#sort-help { color: var(--muted); }
 .ratio-error { display: block; margin-top: 5px; color: #627580; font: .75rem/1.4 Inter, ui-sans-serif, system-ui, sans-serif; }
 @media(max-width:540px) { .result-order { padding-left: 17px; padding-right: 17px; } }
 td .force-badge { margin-top: 5px; }

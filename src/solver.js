@@ -215,6 +215,10 @@ export function beltOptions(driver, driven, targetCenter, lengths) {
   }).sort((a, b) => Math.abs(a.delta) - Math.abs(b.delta) || a.length - b.length);
 }
 
+function spacingMetric(candidate) {
+  return candidate.delta === null ? candidate.center : Math.abs(candidate.delta);
+}
+
 function compareBalancedCandidates(a, b) {
   if (a.withinTolerance !== b.withinTolerance) return a.withinTolerance ? -1 : 1;
   const loadTierDifference = (a.loadTier ?? 0) - (b.loadTier ?? 0);
@@ -222,8 +226,8 @@ function compareBalancedCandidates(a, b) {
   // Fixed bins suppress floating-point noise without a nontransitive epsilon comparator.
   const scoreA = Number(a.score.toFixed(12));
   const scoreB = Number(b.score.toFixed(12));
-  const centerErrorA = Number(Math.abs(a.delta).toFixed(9));
-  const centerErrorB = Number(Math.abs(b.delta).toFixed(9));
+  const centerErrorA = Number(spacingMetric(a).toFixed(9));
+  const centerErrorB = Number(spacingMetric(b).toFixed(9));
   return scoreA - scoreB || centerErrorA - centerErrorB || a.ratioError - b.ratioError
     || a.driver + a.driven - b.driver - b.driven || a.driver - b.driver || a.length - b.length;
 }
@@ -231,7 +235,7 @@ function compareBalancedCandidates(a, b) {
 function compareCandidates(a, b, sortBy = 'balanced') {
   let difference = 0;
   if (sortBy === 'spacing') {
-    difference = Number(Math.abs(a.delta).toFixed(9)) - Number(Math.abs(b.delta).toFixed(9));
+    difference = Number(spacingMetric(a).toFixed(9)) - Number(spacingMetric(b).toFixed(9));
   } else if (sortBy === 'ratio') {
     difference = Number(a.ratioError.toFixed(12)) - Number(b.ratioError.toFixed(12));
   } else if (sortBy === 'force') {
@@ -265,6 +269,21 @@ function searchLoadOptions(load) {
     throw new RangeError('Load service factor must be a finite number from 2 to 10.');
   }
   return { torqueNm, reference, maxRpm, serviceFactor };
+}
+
+function addCandidateLoad(candidate, loadOptions) {
+  if (loadOptions === null) return;
+  const { driver, driven, center, length } = candidate;
+  const { forceN } = torqueLoad(driver, driven, loadOptions.torqueNm, loadOptions.reference);
+  const estimate = estimateForceLimit(driver, driven, center, length, loadOptions);
+  const { ratio: utilization } = utilizationForForce(forceN, estimate);
+  const loadScore = FORCE_UTILIZATION_WEIGHT * (utilization ?? 0);
+  Object.assign(candidate, {
+    loadTier: utilization === null ? 2 : utilization <= 1 ? 0 : 1,
+    forceN, forceLimitN: estimate.limitN, forceUtilization: utilization,
+    loadScore, score: candidate.score + loadScore,
+  });
+  if (!Number.isFinite(candidate.score)) throw new RangeError('Load score exceeds the supported numerical range.');
 }
 
 /**
@@ -326,18 +345,7 @@ export function searchPulleys({ center, length, targetRatio = null, minTeeth = 1
       if (candidate.lengthError !== null && !Number.isFinite(candidate.lengthError)) {
         throw new RangeError('Target center distance exceeds the supported numerical range.');
       }
-      if (loadOptions !== null) {
-        const { forceN } = torqueLoad(driver, driven, loadOptions.torqueNm, loadOptions.reference);
-        const estimate = estimateForceLimit(driver, driven, actualCenter, length, loadOptions);
-        const { ratio: utilization } = utilizationForForce(forceN, estimate);
-        const loadScore = FORCE_UTILIZATION_WEIGHT * (utilization ?? 0);
-        Object.assign(candidate, {
-          loadTier: utilization === null ? 2 : utilization <= 1 ? 0 : 1,
-          forceN, forceLimitN: estimate.limitN, forceUtilization: utilization,
-          loadScore, score: score + loadScore,
-        });
-        if (!Number.isFinite(candidate.score)) throw new RangeError('Load score exceeds the supported numerical range.');
-      }
+      addCandidateLoad(candidate, loadOptions);
       results.push(candidate);
     }
   }
@@ -360,4 +368,76 @@ export function searchAvailablePulleys({ lengths, limit = 50, ...options } = {})
     candidates.push(...searchPulleys({ ...options, length }).slice(0, limit));
   }
   return candidates.sort((a, b) => compareCandidates(a, b, options.sortBy)).slice(0, limit);
+}
+
+/**
+ * Rank belt/center choices for fixed pulleys with the same load scoring as pulley search.
+ * A target center enforces the hard +/-tolerance filter before ranking. With lengths:null,
+ * enumerate every whole-tooth length in that window, up to 50,000 mm, before applying limit.
+ * With center:null, lengths are required: delta/lengthError are null, there is no target filter
+ * or center-error score, and spacing/ties prefer the smallest actual center (compact layout).
+ * The ratio is fixed, so ratio priority is unavailable. Inventory validation is unchanged.
+ */
+export function searchFixedPulleys({ driver, driven, center = null, lengths = null,
+  tolerance = 2, load = null, sortBy = 'balanced', limit = 30 } = {}) {
+  const [r1, r2] = radii(driver, driven);
+  if (center !== null) positive(center, 'Target center distance');
+  if (!Number.isFinite(tolerance) || tolerance < 0) {
+    throw new RangeError('Center tolerance must be a finite, nonnegative number.');
+  }
+  whole(limit, 'Result limit');
+  if (limit > 1000) throw new RangeError('Result limit cannot exceed 1000.');
+  const loadOptions = searchLoadOptions(load);
+  if (sortBy === 'ratio') throw new RangeError('Ratio priority is unavailable when pulley sizes are fixed.');
+  if (!['balanced', 'spacing', 'force'].includes(sortBy)) {
+    throw new RangeError('Result priority must be balanced, spacing, or force for fixed pulleys.');
+  }
+  if (sortBy === 'force' && loadOptions === null) {
+    throw new RangeError('Force priority requires a torque input.');
+  }
+  if (center === null && lengths === null) {
+    throw new RangeError('Provide belt lengths when solving for center distance.');
+  }
+
+  const minimumCenter = minimumCenterDistance(driver, driven);
+  const minimumLength = pathLength(r1, r2, minimumCenter);
+  const minimumRoundoff = 16 * Number.EPSILON * minimumLength;
+  let choices;
+  if (lengths !== null) {
+    choices = availableLengths(lengths);
+  } else {
+    const maximumLength = 50000;
+    if (minimumLength > maximumLength + minimumRoundoff) return [];
+    const maximumCenter = solveCenter(driver, driven, maximumLength);
+    const lowCenter = Math.max(minimumCenter, center - tolerance - 1e-9);
+    const highCenter = Math.min(maximumCenter, center + tolerance + 1e-9);
+    if (lowCenter > highCenter) return [];
+    const lowLength = pathLength(r1, r2, lowCenter);
+    const highLength = pathLength(r1, r2, highCenter);
+    const firstTooth = Math.ceil((lowLength - 16 * Number.EPSILON * lowLength) / PITCH);
+    const lastTooth = Math.min(maximumLength / PITCH,
+      Math.floor((highLength + 16 * Number.EPSILON * highLength) / PITCH));
+    choices = [];
+    for (let teeth = firstTooth; teeth <= lastTooth; teeth += 1) choices.push(teeth * PITCH);
+  }
+
+  const results = [];
+  for (const length of choices) {
+    if (length < minimumLength - minimumRoundoff) continue;
+    const actualCenter = solveCenter(driver, driven, length);
+    const delta = center === null ? null : actualCenter - center;
+    if (delta !== null && Math.abs(delta) > tolerance + 1e-9) continue;
+    const score = delta === null ? 0 : CENTER_ERROR_WEIGHT * (Math.abs(delta) / center);
+    if (!Number.isFinite(score)) throw new RangeError('Search inputs exceed the supported numerical range.');
+    const candidate = { driver, driven, center: actualCenter, delta, ratio: driven / driver, ratioError: 0,
+      length, teeth: length / PITCH, withinTolerance: true, score,
+      lengthError: center !== null && center >= minimumCenter - 8 * Number.EPSILON * minimumCenter
+        ? length - pathLength(r1, r2, center) : null };
+    if (candidate.lengthError !== null && !Number.isFinite(candidate.lengthError)) {
+      throw new RangeError('Target center distance exceeds the supported numerical range.');
+    }
+    addCandidateLoad(candidate, loadOptions);
+    results.push(candidate);
+  }
+  return results.sort((a, b) => compareCandidates(a, b, sortBy)).slice(0, limit);
 }
