@@ -4,6 +4,8 @@ import { estimateForceLimit, forceUtilization as utilizationForForce } from './f
 export const PITCH = 5;
 export const WIDTH = 15;
 export const MIN_PITCH_CLEARANCE = 4;
+export const CENTER_ERROR_WEIGHT = 4;
+export const FORCE_UTILIZATION_WEIGHT = .1;
 
 function positive(value, name) {
   if (!Number.isFinite(value) || value <= 0) {
@@ -213,7 +215,7 @@ export function beltOptions(driver, driven, targetCenter, lengths) {
   }).sort((a, b) => Math.abs(a.delta) - Math.abs(b.delta) || a.length - b.length);
 }
 
-function compareCandidates(a, b) {
+function compareBalancedCandidates(a, b) {
   if (a.withinTolerance !== b.withinTolerance) return a.withinTolerance ? -1 : 1;
   const loadTierDifference = (a.loadTier ?? 0) - (b.loadTier ?? 0);
   if (loadTierDifference !== 0) return loadTierDifference;
@@ -224,6 +226,24 @@ function compareCandidates(a, b) {
   const centerErrorB = Number(Math.abs(b.delta).toFixed(9));
   return scoreA - scoreB || centerErrorA - centerErrorB || a.ratioError - b.ratioError
     || a.driver + a.driven - b.driver - b.driven || a.driver - b.driver || a.length - b.length;
+}
+
+function compareCandidates(a, b, sortBy = 'balanced') {
+  let difference = 0;
+  if (sortBy === 'spacing') {
+    difference = Number(Math.abs(a.delta).toFixed(9)) - Number(Math.abs(b.delta).toFixed(9));
+  } else if (sortBy === 'ratio') {
+    difference = Number(a.ratioError.toFixed(12)) - Number(b.ratioError.toFixed(12));
+  } else if (sortBy === 'force') {
+    const aSupported = a.forceUtilization !== null;
+    const bSupported = b.forceUtilization !== null;
+    if (aSupported !== bSupported) return aSupported ? -1 : 1;
+    if (aSupported) {
+      difference = Number(a.forceUtilization.toFixed(12)) - Number(b.forceUtilization.toFixed(12));
+    }
+    if (difference === 0) difference = a.forceN - b.forceN;
+  }
+  return difference || compareBalancedCandidates(a, b);
 }
 
 function searchLoadOptions(load) {
@@ -249,14 +269,15 @@ function searchLoadOptions(load) {
 
 /**
  * Exhaustive integer tooth-pair search. Ratio is driven / driver (input RPM / output RPM).
- * Prefer centers within tolerance, then score = 4 * |center error| / max(tolerance, 1 mm)
- * + relative ratio error. Center fit has four times the weight of ratio error after normalization.
+ * Prefer centers within tolerance, then score = 4 * |center error| / target center
+ * + relative ratio error. Both errors are fractions of their targets; center error has 4x weight.
  * With load, rank supported/within-estimate, supported/over-estimate, then unsupported within each
- * center-tolerance group; add utilization to the score (zero added when no estimate is available).
+ * center-tolerance group; add 0.1x utilization to the score (zero when no estimate is available).
  * Ties prefer smaller center error, then ratio error, then deterministic tooth counts and belt length.
+ * sortBy overrides the primary metric across all candidates; balanced ordering resolves its ties.
  */
 export function searchPulleys({ center, length, targetRatio = null, minTeeth = 18,
-  maxTeeth = 80, tolerance = 2, toothStep = 1, load = null } = {}) {
+  maxTeeth = 80, tolerance = 2, toothStep = 1, load = null, sortBy = 'balanced' } = {}) {
   positive(center, 'Target center distance');
   beltPitchLength(length);
   whole(minTeeth, 'Minimum pulley teeth');
@@ -271,6 +292,15 @@ export function searchPulleys({ center, length, targetRatio = null, minTeeth = 1
   }
   if (targetRatio !== null) positive(targetRatio, 'Target ratio');
   const loadOptions = searchLoadOptions(load);
+  if (!['balanced', 'spacing', 'ratio', 'force'].includes(sortBy)) {
+    throw new RangeError('Result priority must be balanced, spacing, ratio, or force.');
+  }
+  if (sortBy === 'ratio' && targetRatio === null) {
+    throw new RangeError('Ratio priority requires a desired ratio.');
+  }
+  if (sortBy === 'force' && loadOptions === null) {
+    throw new RangeError('Force priority requires a torque input.');
+  }
 
   const results = [];
   for (let driver = minTeeth; driver <= maxTeeth; driver += toothStep) {
@@ -284,7 +314,7 @@ export function searchPulleys({ center, length, targetRatio = null, minTeeth = 1
       const ratio = driven / driver;
       const ratioError = targetRatio === null ? 0 : Math.abs(ratio - targetRatio) / targetRatio;
       const withinTolerance = Math.abs(delta) <= tolerance + 1e-9;
-      const score = 4 * (Math.abs(delta) / Math.max(tolerance, 1)) + ratioError;
+      const score = CENTER_ERROR_WEIGHT * (Math.abs(delta) / center) + ratioError;
       if (!Number.isFinite(score)) throw new RangeError('Search inputs exceed the supported numerical range.');
       const candidate = { driver, driven, center: actualCenter, delta, ratio, ratioError,
         length, teeth: length / PITCH, withinTolerance, score,
@@ -298,7 +328,7 @@ export function searchPulleys({ center, length, targetRatio = null, minTeeth = 1
         const { forceN } = torqueLoad(driver, driven, loadOptions.torqueNm, loadOptions.reference);
         const estimate = estimateForceLimit(driver, driven, actualCenter, length, loadOptions);
         const { ratio: utilization } = utilizationForForce(forceN, estimate);
-        const loadScore = utilization ?? 0;
+        const loadScore = FORCE_UTILIZATION_WEIGHT * (utilization ?? 0);
         Object.assign(candidate, {
           loadTier: utilization === null ? 2 : utilization <= 1 ? 0 : 1,
           forceN, forceLimitN: estimate.limitN, forceUtilization: utilization,
@@ -309,7 +339,7 @@ export function searchPulleys({ center, length, targetRatio = null, minTeeth = 1
       results.push(candidate);
     }
   }
-  return results.sort(compareCandidates);
+  return results.sort((a, b) => compareCandidates(a, b, sortBy));
 }
 
 /** Best pulley/belt combinations across a supplied inventory, globally ranked. */
@@ -327,5 +357,5 @@ export function searchAvailablePulleys({ lengths, limit = 50, ...options } = {})
     // A candidate ranked below limit for one belt cannot rank in the global top limit.
     candidates.push(...searchPulleys({ ...options, length }).slice(0, limit));
   }
-  return candidates.sort(compareCandidates).slice(0, limit);
+  return candidates.sort((a, b) => compareCandidates(a, b, options.sortBy)).slice(0, limit);
 }

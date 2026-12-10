@@ -88,7 +88,7 @@ test('numerically extreme inputs cannot hang suggestions or emit infinite fit/se
   assert.throws(() => beltFit(1, 1, Number.MAX_VALUE, minimumCenterDistance(1, 1)), /numerical range/);
   const hugeButFinite = searchPulleys({ center: 8e307, length: 600, minTeeth: 24, maxTeeth: 24, tolerance: 2 })[0];
   assert.ok(Number.isFinite(hugeButFinite.score));
-  assert.ok(Math.abs(hugeButFinite.score / 1.6e308 - 1) < 1e-14);
+  close(hugeButFinite.score, 4);
   assert.throws(() => searchPulleys({ center: Number.MAX_VALUE, length: 600,
     minTeeth: 24, maxTeeth: 24, tolerance: Number.MAX_VALUE }), /numerical range/);
   assert.throws(() => searchPulleys({ center: 200, length: 600,

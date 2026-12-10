@@ -211,7 +211,7 @@ test('center fit weighs more heavily than ratio error while a useful target rati
   assert.equal(results[wrongRatioIndex].ratio, 1);
   assert.ok(closerIndex < wrongRatioIndex);
   for (let i = 0; i < results.length; i += 1) {
-    assert.equal(results[i].score, 4 * Math.abs(results[i].delta) / 2 + results[i].ratioError);
+    assert.equal(results[i].score, 4 * Math.abs(results[i].delta) / options.center + results[i].ratioError);
     if (i > 0) {
       if (results[i - 1].withinTolerance === results[i].withinTolerance) {
         assert.ok(results[i - 1].score <= results[i].score + 1e-12);
@@ -221,7 +221,7 @@ test('center fit weighs more heavily than ratio error while a useful target rati
   for (const tolerance of [0, 0.25, 5]) {
     const alternatives = searchPulleys({ ...options, tolerance });
     for (const result of alternatives) {
-      assert.equal(result.score, 4 * Math.abs(result.delta) / Math.max(tolerance, 1) + result.ratioError);
+      assert.equal(result.score, 4 * Math.abs(result.delta) / options.center + result.ratioError);
     }
   }
 });
@@ -321,11 +321,11 @@ test('multi-belt limits preserve the globally best weighted fit across inventori
   const options = { center: 200, targetRatio: 2, minTeeth: 12, maxTeeth: 80 };
   const results = searchAvailablePulleys({ ...options, lengths: [590, 600, 610], limit: 1 });
   assert.equal(results.length, 1);
-  assert.ok(Math.abs(results[0].delta) < 0.1);
-  assert.ok(results[0].ratioError < 0.04);
-  assert.equal(results[0].driver, 27);
-  assert.equal(results[0].driven, 56);
-  assert.equal(results[0].length, 610);
+  assert.ok(Math.abs(results[0].delta) < 0.3);
+  assert.equal(results[0].ratioError, 0);
+  assert.equal(results[0].driver, 25);
+  assert.equal(results[0].driven, 50);
+  assert.equal(results[0].length, 590);
   const full = searchAvailablePulleys({ ...options, lengths: [590, 600, 610], limit: 50 });
   assert.deepEqual(results, full.slice(0, 1));
   for (let i = 1; i < full.length; i += 1) {

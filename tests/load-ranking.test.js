@@ -11,13 +11,13 @@ function close(actual, expected, tolerance = 1e-9) {
 const options = { center: 200, length: 600, targetRatio: 2, minTeeth: 18, maxTeeth: 80, tolerance: 2 };
 const key = candidate => `${candidate.driver}/${candidate.driven}/${candidate.length}`;
 
-test('omitted and null loads preserve legacy results, fields, and weighted scoring exactly', () => {
+test('omitted and null loads produce identical no-load results, fields, and relative-error scores', () => {
   const legacy = searchPulleys(options);
   assert.equal(key(legacy[0]), '26/53/600');
   assert.deepEqual(searchPulleys({ ...options, load: null }), legacy);
   assert.deepEqual(searchPulleys({ ...options, load: undefined }), legacy);
   for (const candidate of legacy) {
-    assert.equal(candidate.score, 4 * Math.abs(candidate.delta) / 2 + candidate.ratioError);
+    assert.equal(candidate.score, 4 * Math.abs(candidate.delta) / options.center + candidate.ratioError);
     assert.equal(Object.hasOwn(candidate, 'loadTier'), false);
     assert.equal(Object.hasOwn(candidate, 'forceN'), false);
   }
@@ -28,7 +28,7 @@ test('omitted and null loads preserve legacy results, fields, and weighted scori
 test('load changes the recommendation and adds utilization without changing center and ratio weights', () => {
   const load = { torqueNm: 2.5, reference: 'driver', maxRpm: 1000, serviceFactor: 2 };
   const results = searchPulleys({ ...options, load });
-  assert.equal(key(results[0]), '40/40/600');
+  assert.equal(key(results[0]), '28/52/600');
   assert.equal(results[0].loadTier, 0);
   const previousRecommendation = results.find(candidate => key(candidate) === '26/53/600');
   assert.equal(previousRecommendation.loadTier, 1);
@@ -43,9 +43,9 @@ test('load changes the recommendation and adds utilization without changing cent
       assert.equal(candidate.loadTier, 2);
       assert.equal(candidate.forceUtilization, null);
     }
-    assert.equal(candidate.loadScore, candidate.forceUtilization ?? 0);
+    assert.equal(candidate.loadScore, .1 * (candidate.forceUtilization ?? 0));
     close(candidate.score,
-      4 * Math.abs(candidate.delta) / Math.max(options.tolerance, 1) + candidate.ratioError + candidate.loadScore);
+      4 * Math.abs(candidate.delta) / options.center + candidate.ratioError + candidate.loadScore);
   }
 });
 
@@ -114,7 +114,7 @@ test('multi-belt search applies load ranking before every shortlist and returns 
   const load = { torqueNm: 2.5, reference: 'driver', maxRpm: 1000, serviceFactor: 2 };
   const lengths = [590, 600, 610];
   const best = searchAvailablePulleys({ ...options, lengths, load, limit: 1 });
-  assert.equal(key(best[0]), '42/42/610');
+  assert.equal(key(best[0]), '28/55/610');
   const all = lengths.flatMap(length => searchPulleys({ ...options, length, load }));
   all.sort((a, b) => Number(b.withinTolerance) - Number(a.withinTolerance)
     || a.loadTier - b.loadTier
